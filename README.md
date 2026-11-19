@@ -241,6 +241,13 @@ the API applies registered schema migrations at startup. The PostgreSQL license 
 the schema and ignores `recreateOnStart`. Leave `recreateOnStart = false` to keep application data on API restarts.
 Use a fresh development database when switching from an unreleased, pre-registry PostgreSQL schema.
 
+### External databases with Vault credentials
+
+Use the standalone `docker-compose-vault.yml` to connect the API to an external PostgreSQL or native
+MongoDB database through Vault `STATIC` or `DYNAMIC` database roles. It mounts an externally maintained
+token directory and TLS material read-only, and supports the image's license commands. Select an
+Enterprise image containing PR 908 explicitly. [Vault setup and verification](VAULT-DATABASES.md)
+
 ### Helm deployment options
 
 The existing chart in `helm/` supports operator-managed configuration and storage:
