@@ -120,6 +120,7 @@ These commands manage credential status and revocation.
 | `--flow-etsi-trust-lists` | Run ETSI trust lists verification flow (see below) |
 | `--flow-trust-list-assurance` | Test certificate paths, signed LoTE, and verifier integration |
 | `--demo-wallet-provider-trust` | Demo: issue only to wallets whose provider is on the trust list (see below) |
+| `--demo-wallet-issuer-trust` | Demo: a wallet that stores credentials only from issuers on the trust list (see below) |
 | `--flow-credential-revocation` | Run credential revocation flow (see below) |
 
 #### ETSI Trust Lists Flow (`--flow-etsi-trust-lists`)
@@ -222,6 +223,30 @@ The demo fails if any act ends differently or the registry rejects a list.
 ```bash
 npx tsx walt.ts --setup-all  # once
 npx tsx walt.ts --demo-wallet-provider-trust
+```
+
+#### Wallet Issuer Trust Demo (`--demo-wallet-issuer-trust`)
+
+Shows Wallet2 `issuanceTrust`. The wallet stores a received credential only if the Trust Registry linked to the wallet lists the credential's signer for the role its type needs: `PID_PROVIDER` for an EUDI PID, `ATTESTATION_PROVIDER` for every other credential. A refused credential leaves nothing in the wallet. It needs an Enterprise Stack version with `issuanceTrust`; on an older one the demo stops when it enables the setting, after act 1.
+
+The demo creates its own wallet, issuers and trust registry, named after one run id. It reuses the tenant's issuer signing key, document signer certificate and IACA, so run `--setup-all` first. The lists are signed and loaded with `REQUIRE_AUTHENTICATED`, and the wallet sets `requireAuthenticatedSource`:
+
+| Act | Setup | Expected |
+|-----|-------|----------|
+| 1 | Issuance trust off (default) | `200`, stored |
+| 2 | Enabled, no registry linked | `502`, `ISSUER_TRUST_UNAVAILABLE` |
+| 3 | The PID Providers List names another provider | `422`, `ISSUER_NOT_TRUSTED` |
+| 4 | The issuer is listed only as an attestation provider | `422`, `ISSUER_NOT_TRUSTED` |
+| 5 | The issuer CA is on the PID Providers List | `200`, stored |
+| 6 | An impostor sends the listed certificate but signs with its own key | `422`, `ISSUER_NOT_TRUSTED` |
+| 7 | The issuer is taken off the PID Providers List | `422`, `ISSUER_NOT_TRUSTED` |
+
+The demo fails if any act ends with another status, reason, registry decision or number of stored credentials, or if the registry rejects a list. If the issuer's token endpoint is rate limited (`issuer2_token_endpoint` in `config/rate-limit.conf`), it waits a minute and tries once more.
+
+**Usage:**
+```bash
+npx tsx walt.ts --setup-all  # once
+npx tsx walt.ts --demo-wallet-issuer-trust
 ```
 
 #### Credential Revocation Flow (`--flow-credential-revocation`)

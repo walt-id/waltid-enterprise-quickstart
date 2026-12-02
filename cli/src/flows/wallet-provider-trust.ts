@@ -11,13 +11,11 @@
  * The demo creates its own wallet, wallet provider, issuer and registry, named after one run id, and
  * reuses the tenant's issuer signing key and document signer certificate from `--setup-all`.
  */
-import { generateKeyPairSync, KeyObject, sign } from 'crypto';
 import { mkdirSync } from 'fs';
 import { CommandContext } from '../context.js';
 import { CERT_IDS, CREDENTIAL_TYPES, getCredentialType, KEY_IDS, RESOURCES } from '../config.js';
 import { setupLogin } from '../commands/setup/index.js';
 import {
-  certificatePemToDerBase64,
   certificateValidityWindow,
   createGeneratedCertificate,
   getStoredCertificatePem,
@@ -25,7 +23,13 @@ import {
   kmsKeyRef,
   x509StoreCertificateRef,
 } from '../commands/setup/keys.js';
-import { buildCertificateAnchorLote, LOTE_TYPE_EU_WALLET_PROVIDERS } from '../trust-registry/index.js';
+import {
+  buildCertificateAnchorLote,
+  createListSigner,
+  ListSigner,
+  LOTE_TYPE_EU_WALLET_PROVIDERS,
+  signList,
+} from '../trust-registry/index.js';
 
 const WALLET_PROVIDER_SERVICE_TYPE = 'urn:waltid:trust-service:wallet-provider';
 const KEY_STORAGE = 'iso_18045_high';
@@ -56,12 +60,6 @@ interface WalletSetup {
   walletTarget: string;
   holderKeyRef: string;
   providerTarget: string;
-}
-
-/** The trust list operator: signs lists as compact JWS (ES256, x5c). */
-interface ListSigner {
-  privateKey: KeyObject;
-  certificatePem: string;
 }
 
 interface Run {
@@ -136,45 +134,6 @@ async function createProviderPki(ctx: CommandContext, run: string): Promise<Pki>
   );
   console.log('   [OK] Wallet provider CA, signing certificate and an unrelated CA created');
   return { caPem, leafPem, otherCaPem };
-}
-
-/**
- * The list operator's key is generated here and imported into the KMS, so the X.509 service can issue
- * its certificate while this flow signs lists locally.
- */
-async function createListSigner(ctx: CommandContext, run: string): Promise<ListSigner> {
-  const step = ctx.nextStep();
-  ctx.log('Create the trust list operator signing key and certificate', 'SETUP');
-  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const keyId = `${run}-list-operator-key`;
-  await ctx.orgClient.post(
-    `/v1/${ctx.tenantPath}.${RESOURCES.kms}.${keyId}/kms-service-api/keys/import/jwk`,
-    privateKey.export({ format: 'jwk' })
-  );
-  const certificatePem = await createGeneratedCertificate(
-    ctx,
-    `${run}-list-operator-cert`,
-    {
-      selfSigned: true,
-      issuerKeyRef: kmsKeyRef(ctx, keyId),
-      subjectKeyRef: kmsKeyRef(ctx, keyId),
-      subjectDn: isoSubjectDn({ country: 'AT', commonName: 'Demo Trust List Operator', organizationName: 'Demo Supervisory Body' }),
-      ...certificateValidityWindow(365),
-      basicConstraintsCa: false,
-      keyUsage: ['digitalSignature'],
-    },
-    'list-operator-cert',
-    step
-  );
-  console.log('   [OK] Trust list operator certificate created');
-  return { privateKey, certificatePem };
-}
-
-function signList(signer: ListSigner, payload: object): string {
-  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const input = `${encode({ alg: 'ES256', x5c: [certificatePemToDerBase64(signer.certificatePem)] })}.${encode(payload)}`;
-  const signature = sign('sha256', Buffer.from(input), { key: signer.privateKey, dsaEncoding: 'ieee-p1363' });
-  return `${input}.${signature.toString('base64url')}`;
 }
 
 /** A Wallet Provider (WIA + KA) and a fresh Wallet2 that uses it during credential receipt. */

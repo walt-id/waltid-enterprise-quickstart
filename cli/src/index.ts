@@ -94,6 +94,7 @@ import {
   flowGovTrust,
   flowTrustListAssurance,
   flowWalletProviderTrustDemo,
+  flowWalletIssuerTrustDemo,
   flowScaPid,
 } from './flows/index.js';
 
@@ -195,6 +196,7 @@ Flows (special use cases):
   --flow-etsi-trust-lists  Run ETSI trust lists verification flow
   --flow-trust-list-assurance  Test certificate paths, signed LoTE, and verifier integration
   --demo-wallet-provider-trust  Demo: issue only to wallets whose provider is on the trust list
+  --demo-wallet-issuer-trust  Demo: a wallet that stores credentials only from issuers on the trust list
   --flow-credential-revocation  Run credential revocation flow
   --flow-gov-trust         Run government trust list validation flow (requires --setup-gov-services)
 
@@ -384,7 +386,7 @@ async function main(): Promise<void> {
     '--run-wallet-present', '--run-assert-final-status', '--run-assert-final-status-failed',
     '--run-revoke-credential', '--run-unrevoke-credential', '--run-update-credential-status',
     '--flow-etsi-trust-lists', '--flow-trust-list-assurance', '--flow-credential-revocation', '--flow-gov-trust',
-    '--demo-wallet-provider-trust',
+    '--demo-wallet-provider-trust', '--demo-wallet-issuer-trust',
   ];
   
   for (const arg of args) {
@@ -636,6 +638,11 @@ async function main(): Promise<void> {
 
     if (args.includes('--demo-wallet-provider-trust')) {
       await flowWalletProviderTrustDemo(ctx);
+      return;
+    }
+
+    if (args.includes('--demo-wallet-issuer-trust')) {
+      await flowWalletIssuerTrustDemo(ctx);
       return;
     }
 
