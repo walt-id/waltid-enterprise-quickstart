@@ -37,8 +37,8 @@ cli/
 │       ├── index.ts       # Flow exports
 │       ├── etsi.ts        # ETSI trust lists flow
 │       ├── revocation.ts  # Credential revocation flow
-│       ├── wallet-provider-trust.ts  # Issuer2 wallet provider trust demo
-│       └── wallet-issuer-trust.ts    # Wallet2 issuer trust demo
+│       ├── wallet-provider-trust.ts  # Issuer2 wallet provider trust flow
+│       └── wallet-issuer-trust.ts    # Wallet2 issuer trust flow
 ├── keys/                   # Cryptographic key files (JWK, PEM)
 └── logs/                   # Runtime logs (gitignored)
 ```

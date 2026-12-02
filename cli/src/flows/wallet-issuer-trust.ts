@@ -5,9 +5,9 @@
  * linked to the wallet lists the credential's signer for the role its type needs: `PID_PROVIDER` for an
  * EUDI PID, `ATTESTATION_PROVIDER` for every other credential.
  *
- *   --demo-wallet-issuer-trust   Seven acts, each with an expected HTTP status, reason and stored count.
+ *   --flow-wallet-issuer-trust   Seven acts, each with an expected HTTP status, reason and stored count.
  *
- * The demo creates its own wallet, issuers and registry, named after one run id, and reuses the tenant's
+ * The flow creates its own wallet, issuers and registry, named after one run id, and reuses the tenant's
  * issuer signing key, document signer certificate and IACA from `--setup-all`.
  */
 import { mkdirSync } from 'fs';
@@ -223,7 +223,7 @@ async function enableIssuanceTrust(ctx: CommandContext, run: Run): Promise<void>
 
 /**
  * Sign a list that names one issuer CA and load (or replace, same list type) it in the run's registry.
- * A rejected load stops the demo instead of letting a later act pass for the wrong reason.
+ * A rejected load stops the flow instead of letting a later act pass for the wrong reason.
  */
 async function publishList(
   ctx: CommandContext,
@@ -331,7 +331,7 @@ function describeDecision(decision: any): string {
   return parts.join(', ');
 }
 
-async function demoAct(
+async function runAct(
   ctx: CommandContext,
   run: Run,
   issuerTarget: string,
@@ -369,12 +369,12 @@ async function demoAct(
 }
 
 // ============================================================================
-// Demo
+// Flow
 // ============================================================================
 
-export async function flowWalletIssuerTrustDemo(ctx: CommandContext): Promise<void> {
+export async function flowWalletIssuerTrust(ctx: CommandContext): Promise<void> {
   console.log('\n==============================================================');
-  console.log('  Demo: A wallet that stores credentials only from listed issuers');
+  console.log('  Flow: A wallet that stores credentials only from listed issuers');
   console.log('==============================================================');
   console.log('  Before it stores a credential, the wallet asks its Trust Registry');
   console.log('  whether the signer is listed for that credential type. It holds no');
@@ -395,53 +395,53 @@ export async function flowWalletIssuerTrustDemo(ctx: CommandContext): Promise<vo
     console.log(`  Impostor:        ${impostor}`);
 
     const outcomes = [
-      await demoAct(ctx, run, issuer,
+      await runAct(ctx, run, issuer,
         'Act 1: Issuance trust off',
         'The default. The wallet stores the PID without asking anybody.',
         { status: 200 }),
     ];
 
     await enableIssuanceTrust(ctx, run);
-    outcomes.push(await demoAct(ctx, run, issuer,
+    outcomes.push(await runAct(ctx, run, issuer,
       'Act 2: Enabled, no registry linked',
       'The wallet cannot decide, so it refuses.',
       { status: 502, reason: 'ISSUER_TRUST_UNAVAILABLE' }));
 
     await publishList(ctx, run, 'pid-providers', OTHER_ISSUER, run.otherCaPem);
     await ctx.addServiceDependency(`/v2/${run.walletTarget}/wallet-service-api/dependencies/add`, run.registryTarget);
-    outcomes.push(await demoAct(ctx, run, issuer,
+    outcomes.push(await runAct(ctx, run, issuer,
       'Act 3: Unknown issuer',
       `The registry is linked. Its PID Providers List names "${OTHER_ISSUER}", not "${DEMO_ISSUER}".`,
       { status: 422, reason: 'ISSUER_NOT_TRUSTED', registry: 'NOT_TRUSTED' }));
 
     await publishList(ctx, run, 'attestation-providers', DEMO_ISSUER, run.iacaPem);
-    outcomes.push(await demoAct(ctx, run, issuer,
+    outcomes.push(await runAct(ctx, run, issuer,
       'Act 4: Listed for the wrong role',
       `"${DEMO_ISSUER}" is listed, but only as an attestation provider. A PID needs a PID provider.`,
       { status: 422, reason: 'ISSUER_NOT_TRUSTED', registry: 'NOT_TRUSTED' }));
 
     await publishList(ctx, run, 'pid-providers', DEMO_ISSUER, run.iacaPem);
-    outcomes.push(await demoAct(ctx, run, issuer,
+    outcomes.push(await runAct(ctx, run, issuer,
       'Act 5: Listed as PID provider',
       'The list operator signs and publishes a PID Providers List that names the issuer CA.',
       { status: 200, registry: 'TRUSTED' }));
 
-    outcomes.push(await demoAct(ctx, run, impostor,
+    outcomes.push(await runAct(ctx, run, impostor,
       'Act 6: Impostor with the listed certificate',
       'Another issuer sends the listed certificate, but signs with its own key.',
       { status: 422, reason: 'ISSUER_NOT_TRUSTED', registry: 'TRUSTED' }));
 
     await publishList(ctx, run, 'pid-providers', OTHER_ISSUER, run.otherCaPem);
-    outcomes.push(await demoAct(ctx, run, issuer,
+    outcomes.push(await runAct(ctx, run, issuer,
       'Act 7: Issuer removed',
       `"${DEMO_ISSUER}" is taken off the PID Providers List, for example after a security incident.`,
       { status: 422, reason: 'ISSUER_NOT_TRUSTED', registry: 'NOT_TRUSTED' }));
 
     const passed = outcomes.filter(Boolean).length;
     console.log(`\n  ${passed} of ${outcomes.length} acts as expected.`);
-    if (passed !== outcomes.length) throw new Error('The demo did not behave as expected');
+    if (passed !== outcomes.length) throw new Error('The flow did not behave as expected');
     console.log('  From act 3 on, only the lists changed: the wallet and issuers kept their configuration.');
-    console.log('\n  Demo complete.\n');
+    console.log('\n  Flow complete.\n');
   } finally {
     ctx.saveHttpLog();
     console.log(`Logs saved to: ${ctx.workdir}`);

@@ -119,8 +119,8 @@ These commands manage credential status and revocation.
 |---------|-------------|
 | `--flow-etsi-trust-lists` | Run ETSI trust lists verification flow (see below) |
 | `--flow-trust-list-assurance` | Test certificate paths, signed LoTE, and verifier integration |
-| `--demo-wallet-provider-trust` | Demo: issue only to wallets whose provider is on the trust list (see below) |
-| `--demo-wallet-issuer-trust` | Demo: a wallet that stores credentials only from issuers on the trust list (see below) |
+| `--flow-wallet-provider-trust` | Issue only to wallets whose provider is on the trust list (see below) |
+| `--flow-wallet-issuer-trust` | A wallet that stores credentials only from issuers on the trust list (see below) |
 | `--flow-credential-revocation` | Run credential revocation flow (see below) |
 
 #### ETSI Trust Lists Flow (`--flow-etsi-trust-lists`)
@@ -207,29 +207,29 @@ export TRUST_LIST_ALLOW_EMBEDDED_SIGNER_TEST_PIN=true
 
 The flow writes every request, response, trust decision, and final Verifier2 session to its timestamped directory under `cli/logs/`.
 
-#### Wallet Provider Trust Demo (`--demo-wallet-provider-trust`)
+#### Wallet Provider Trust Flow (`--flow-wallet-provider-trust`)
 
 Shows the Issuer2 `x509-trust-registry` attestation verification method. The issuer accepts the wallet instance attestation (token request) and the key attestation (credential request) only if the Trust Registry linked to the issuer lists the wallet provider's certificate chain as `WALLET_PROVIDER`, from a fresh list signed by a list operator it trusts.
 
-The demo creates its own wallet, wallet provider, issuer and trust registry, named after one run id. It reuses the tenant's issuer signing key and document signer certificate, so run `--setup-all` first. The issuer configuration never changes between the three acts:
+The flow creates its own wallet, wallet provider, issuer and trust registry, named after one run id. It reuses the tenant's issuer signing key and document signer certificate, so run `--setup-all` first. The issuer configuration never changes between the three acts:
 
 1. The Wallet Providers List names another provider: the issuer refuses the wallet (`invalid_client`).
 2. The list operator publishes a new signed version that adds the provider CA: the wallet receives the PID.
 3. The provider is removed from the list: the issuer refuses the wallet again.
 
-The demo fails if any act ends differently or the registry rejects a list.
+The flow fails if any act ends differently or the registry rejects a list. Quickstart v1.3.0 called it `--demo-wallet-provider-trust`; that name still works.
 
 **Usage:**
 ```bash
 npx tsx walt.ts --setup-all  # once
-npx tsx walt.ts --demo-wallet-provider-trust
+npx tsx walt.ts --flow-wallet-provider-trust
 ```
 
-#### Wallet Issuer Trust Demo (`--demo-wallet-issuer-trust`)
+#### Wallet Issuer Trust Flow (`--flow-wallet-issuer-trust`)
 
-Shows Wallet2 `issuanceTrust`. The wallet stores a received credential only if the Trust Registry linked to the wallet lists the credential's signer for the role its type needs: `PID_PROVIDER` for an EUDI PID, `ATTESTATION_PROVIDER` for every other credential. A refused credential leaves nothing in the wallet. It needs an Enterprise Stack version with `issuanceTrust`; on an older one the demo stops when it enables the setting, after act 1.
+Shows Wallet2 `issuanceTrust`. The wallet stores a received credential only if the Trust Registry linked to the wallet lists the credential's signer for the role its type needs: `PID_PROVIDER` for an EUDI PID, `ATTESTATION_PROVIDER` for every other credential. A refused credential leaves nothing in the wallet. It needs an Enterprise Stack version with `issuanceTrust`; on an older one the flow stops when it enables the setting, after act 1.
 
-The demo creates its own wallet, issuers and trust registry, named after one run id. It reuses the tenant's issuer signing key, document signer certificate and IACA, so run `--setup-all` first. The lists are signed and loaded with `REQUIRE_AUTHENTICATED`, and the wallet sets `requireAuthenticatedSource`:
+The flow creates its own wallet, issuers and trust registry, named after one run id. It reuses the tenant's issuer signing key, document signer certificate and IACA, so run `--setup-all` first. The lists are signed and loaded with `REQUIRE_AUTHENTICATED`, and the wallet sets `requireAuthenticatedSource`:
 
 | Act | Setup | Expected |
 |-----|-------|----------|
@@ -241,12 +241,12 @@ The demo creates its own wallet, issuers and trust registry, named after one run
 | 6 | An impostor sends the listed certificate but signs with its own key | `422`, `ISSUER_NOT_TRUSTED` |
 | 7 | The issuer is taken off the PID Providers List | `422`, `ISSUER_NOT_TRUSTED` |
 
-The demo fails if any act ends with another status, reason, registry decision or number of stored credentials, or if the registry rejects a list. If the issuer's token endpoint is rate limited (`issuer2_token_endpoint` in `config/rate-limit.conf`), it waits a minute and tries once more.
+The flow fails if any act ends with another status, reason, registry decision or number of stored credentials, or if the registry rejects a list. If the issuer's token endpoint is rate limited (`issuer2_token_endpoint` in `config/rate-limit.conf`), it waits a minute and tries once more.
 
 **Usage:**
 ```bash
 npx tsx walt.ts --setup-all  # once
-npx tsx walt.ts --demo-wallet-issuer-trust
+npx tsx walt.ts --flow-wallet-issuer-trust
 ```
 
 #### Credential Revocation Flow (`--flow-credential-revocation`)

@@ -93,8 +93,8 @@ import {
   flowCredentialRevocation,
   flowGovTrust,
   flowTrustListAssurance,
-  flowWalletProviderTrustDemo,
-  flowWalletIssuerTrustDemo,
+  flowWalletProviderTrust,
+  flowWalletIssuerTrust,
   flowScaPid,
 } from './flows/index.js';
 
@@ -195,8 +195,8 @@ Credential Revocation Commands:
 Flows (special use cases):
   --flow-etsi-trust-lists  Run ETSI trust lists verification flow
   --flow-trust-list-assurance  Test certificate paths, signed LoTE, and verifier integration
-  --demo-wallet-provider-trust  Demo: issue only to wallets whose provider is on the trust list
-  --demo-wallet-issuer-trust  Demo: a wallet that stores credentials only from issuers on the trust list
+  --flow-wallet-provider-trust  Issue only to wallets whose provider is on the trust list
+  --flow-wallet-issuer-trust  A wallet that stores credentials only from issuers on the trust list
   --flow-credential-revocation  Run credential revocation flow
   --flow-gov-trust         Run government trust list validation flow (requires --setup-gov-services)
 
@@ -386,7 +386,8 @@ async function main(): Promise<void> {
     '--run-wallet-present', '--run-assert-final-status', '--run-assert-final-status-failed',
     '--run-revoke-credential', '--run-unrevoke-credential', '--run-update-credential-status',
     '--flow-etsi-trust-lists', '--flow-trust-list-assurance', '--flow-credential-revocation', '--flow-gov-trust',
-    '--demo-wallet-provider-trust', '--demo-wallet-issuer-trust',
+    '--flow-wallet-provider-trust', '--flow-wallet-issuer-trust',
+    '--demo-wallet-provider-trust', // v1.3.0 name of --flow-wallet-provider-trust, kept out of --help
   ];
   
   for (const arg of args) {
@@ -636,13 +637,13 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (args.includes('--demo-wallet-provider-trust')) {
-      await flowWalletProviderTrustDemo(ctx);
+    if (args.includes('--flow-wallet-provider-trust') || args.includes('--demo-wallet-provider-trust')) {
+      await flowWalletProviderTrust(ctx);
       return;
     }
 
-    if (args.includes('--demo-wallet-issuer-trust')) {
-      await flowWalletIssuerTrustDemo(ctx);
+    if (args.includes('--flow-wallet-issuer-trust')) {
+      await flowWalletIssuerTrust(ctx);
       return;
     }
 

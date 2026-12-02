@@ -1,5 +1,5 @@
 /**
- * A trust list operator for the trust demos: its key, its certificate, and the lists it signs.
+ * A trust list operator for the trust flows: its key, its certificate, and the lists it signs.
  */
 import { generateKeyPairSync, KeyObject, sign } from 'crypto';
 import { CommandContext } from '../context.js';

@@ -6,9 +6,9 @@
  * `x509-trust-registry` method, the Trust Registry linked to the issuer decides both: the provider
  * certificate chain must be listed for one of `expectedEntityTypes` by a fresh source.
  *
- *   --demo-wallet-provider-trust   Three acts: provider unlisted, listed, removed again.
+ *   --flow-wallet-provider-trust   Three acts: provider unlisted, listed, removed again.
  *
- * The demo creates its own wallet, wallet provider, issuer and registry, named after one run id, and
+ * The flow creates its own wallet, wallet provider, issuer and registry, named after one run id, and
  * reuses the tenant's issuer signing key and document signer certificate from `--setup-all`.
  */
 import { mkdirSync } from 'fs';
@@ -289,7 +289,7 @@ async function createRegistry(ctx: CommandContext, run: Run, name: string): Prom
 
 /**
  * Sign the list as the run's list operator and load (or replace, same `sourceId`) it in the registry.
- * A rejected load stops the demo instead of letting a later act pass for the wrong reason.
+ * A rejected load stops the flow instead of letting a later act pass for the wrong reason.
  */
 async function publishList(
   ctx: CommandContext,
@@ -380,7 +380,7 @@ async function receive(ctx: CommandContext, run: Run, issuerTarget: string, labe
 }
 
 // ============================================================================
-// Customer demo
+// Flow
 // ============================================================================
 
 function describeDecision(decision: any): string {
@@ -403,7 +403,7 @@ function describeReceipt(result: Attempt): string {
   }
 }
 
-async function demoAct(
+async function runAct(
   ctx: CommandContext,
   run: Run,
   issuerTarget: string,
@@ -422,9 +422,9 @@ async function demoAct(
   return ok;
 }
 
-export async function flowWalletProviderTrustDemo(ctx: CommandContext): Promise<void> {
+export async function flowWalletProviderTrust(ctx: CommandContext): Promise<void> {
   console.log('\n==============================================================');
-  console.log('  Demo: Issue only to wallets from listed wallet providers');
+  console.log('  Flow: Issue only to wallets from listed wallet providers');
   console.log('==============================================================');
   console.log('  A PID issuer accepts a wallet only if a trust list, such as the EU');
   console.log('  Wallet Providers List, names the wallet\'s provider. The issuer holds');
@@ -450,27 +450,27 @@ export async function flowWalletProviderTrustDemo(ctx: CommandContext): Promise<
     console.log(`  Wallet:          ${run.wallet.walletTarget}  (provider: Demo Wallet Provider)`);
 
     const outcomes = [
-      await demoAct(ctx, run, issuerTarget, registryTarget,
+      await runAct(ctx, run, issuerTarget, registryTarget,
         'Act 1: Unknown provider',
         'The Wallet Providers List names another provider, not "Demo Wallet Provider".',
         'INVALID_CLIENT'),
     ];
 
     await publishList(ctx, run, registryTarget, sourceId, bothProviders);
-    outcomes.push(await demoAct(ctx, run, issuerTarget, registryTarget,
+    outcomes.push(await runAct(ctx, run, issuerTarget, registryTarget,
       'Act 2: Provider listed',
       'The list operator signs and publishes a new version that adds the provider CA.',
       'ISSUED'));
 
     await publishList(ctx, run, registryTarget, sourceId, otherProvider);
-    outcomes.push(await demoAct(ctx, run, issuerTarget, registryTarget,
+    outcomes.push(await runAct(ctx, run, issuerTarget, registryTarget,
       'Act 3: Provider removed',
       'The provider is taken off the list, for example after a security incident.',
       'INVALID_CLIENT'));
 
     console.log('\n  The issuer configuration never changed: trust followed the list.');
-    if (outcomes.some(ok => !ok)) throw new Error('The demo did not behave as expected');
-    console.log('\n  Demo complete.\n');
+    if (outcomes.some(ok => !ok)) throw new Error('The flow did not behave as expected');
+    console.log('\n  Flow complete.\n');
   } finally {
     ctx.saveHttpLog();
     console.log(`Logs saved to: ${ctx.workdir}`);
