@@ -1,6 +1,7 @@
 export const MDL_ISSUER_SERVICE_TYPE = 'urn:waltid:trust-service:mdl-issuer';
 export const RELYING_PARTY_SERVICE_TYPE = 'urn:waltid:trust-service:relying-party';
 export const LOTE_TYPE_EU_PID_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList';
+export const LOTE_TYPE_EU_PUB_EAA_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList';
 export const LOTE_TYPE_EU_WRP_RC_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList';
 export const LOTE_TYPE_EU_WALLET_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList';
 
