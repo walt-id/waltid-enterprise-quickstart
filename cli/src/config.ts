@@ -62,6 +62,11 @@ export const STATUS_CONFIG_IDS = {
   tokenStatusListCwt: 'token-status-list-cwt',
 } as const;
 
+/** Each PID status list advertises the provider leaf that signed the credential. */
+export function mdocStatusListId(baseId: string = STATUS_CONFIG_IDS.tokenStatusListCwt): string {
+  return getCredentialType() === 'pid' ? `${baseId}-pid` : baseId;
+}
+
 /** Certificate IDs */
 export const CERT_IDS = {
   vicalIacaCert: 'vical-iaca-cert',

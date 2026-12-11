@@ -14,8 +14,6 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { ensurePidProviderChain } from './keys.js';
-import { getCredentialType } from '../../config.js';
 import { CommandContext } from '../../context.js';
 import {
   RESOURCES,
@@ -25,7 +23,8 @@ import {
   CERT_VALIDITY_DAYS,
   CLI_IACA_IAN_URI,
   CLI_DS_CRL_URI,
-  STATUS_CONFIG_IDS,
+  getCredentialType,
+  mdocStatusListId,
 } from '../../config.js';
 import {
   IssuerVariant,
@@ -45,6 +44,7 @@ import {
 import {
   certificateValidityWindow,
   createGeneratedCertificate,
+  ensurePidProviderChain,
   getStoredCertificatePem,
   isoSubjectDn,
   kmsKeyRef,
@@ -228,9 +228,15 @@ export async function createVariantStatusList(
   docSignerPems: Map<string, string>
 ): Promise<void> {
   const keyId = variantSigningKeyId(variant);
-  const signer: Record<string, unknown> = variant.format === 'w3c'
-    ? { did: dids.get(keyId) }
-    : { x5c: [docSignerPems.get(variantDocSignerCertId(variant))] };
+  let signer: Record<string, unknown>;
+  if (variant.format === 'w3c') {
+    signer = { did: dids.get(keyId) };
+  } else if (variant.format === 'mdoc' && getCredentialType() === 'pid') {
+    const [providerLeaf] = await ensurePidProviderChain(ctx, keyId);
+    signer = { x5c: [providerLeaf] };
+  } else {
+    signer = { x5c: [docSignerPems.get(variantDocSignerCertId(variant))] };
+  }
   const config = {
     mdoc: { type: 'TokenStatusList', format: 'CWT' },
     sdjwt: { type: 'TokenStatusList', format: 'JWT' },
@@ -428,7 +434,7 @@ export async function runIssuerVariantsSetup(ctx: CommandContext): Promise<void>
   for (const variant of variants.filter((v) => v.status)) {
     statusLists.set(variantStatusConfigId(variant), variant);
   }
-  statusLists.delete(STATUS_CONFIG_IDS.tokenStatusListCwt);
+  statusLists.delete(mdocStatusListId());
   for (const variant of statusLists.values()) {
     await createVariantStatusList(ctx, variant, dids, docSignerPems);
   }

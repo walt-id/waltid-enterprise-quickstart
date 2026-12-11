@@ -8,7 +8,8 @@
  */
 
 import { CommandContext } from '../../context.js';
-import { RESOURCES, KEY_IDS, CERT_IDS, STATUS_CONFIG_IDS } from '../../config.js';
+import { RESOURCES, KEY_IDS, CERT_IDS, getCredentialType, mdocStatusListId } from '../../config.js';
+import { ensurePidProviderChain, getStoredCertificatePem } from './keys.js';
 
 /**
  * Where status lists are published. S3 when CREDENTIAL_STATUS_S3_BUCKET is set, otherwise the
@@ -114,10 +115,10 @@ export function revocationJourneyCreatePath(target: string): string {
   return `/v1/${target}/credential-status-service-api/status-credential/create`;
 }
 
-export function revocationJourneyStatusRequest(ctx: CommandContext): Record<string, unknown> {
+export async function revocationJourneyStatusRequest(ctx: CommandContext): Promise<Record<string, unknown>> {
   return {
     kid: `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`,
-    x5Chain: [ctx.ctx.docSignerPem],
+    x5Chain: [await mdocStatusSigner(ctx)],
     config: {
       type: 'TokenStatusList',
       format: 'CWT',
@@ -141,17 +142,14 @@ export async function createRevocationJourneyStatusList(
   }
 }
 
-async function loadDocumentSignerPem(ctx: CommandContext): Promise<void> {
-  if (ctx.ctx.docSignerPem) return;
-  try {
-    const certResponse = await ctx.orgClient.get(
-      `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.docSignerCert}/x509-store-api/certificates`
-    );
-    ctx.ctx.docSignerPem = certResponse.data.data?.pem || certResponse.data.certificatePem || certResponse.data.pem;
-    console.log(`   [INFO] Retrieved document signer certificate from x509-store`);
-  } catch {
-    throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
+async function mdocStatusSigner(ctx: CommandContext): Promise<string> {
+  if (getCredentialType() === 'pid') {
+    const [providerLeaf] = await ensurePidProviderChain(ctx);
+    return providerLeaf;
   }
+  const leaf = ctx.ctx.docSignerPem || await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
+  if (!leaf) throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
+  return leaf;
 }
 
 function httpStatus(error: unknown): number | undefined {
@@ -166,31 +164,31 @@ function alreadyExists(error: unknown): boolean {
 }
 
 /** Create the journey's own short-TTL list. A read failure is not used, and an existing list is not deleted. */
-export async function ensureRevocationJourneyStatusList(ctx: CommandContext): Promise<void> {
-  await loadDocumentSignerPem(ctx);
-  const target = statusConfigRef(ctx, REVOCATION_JOURNEY_STATUS_CONFIG_ID);
+export async function ensureRevocationJourneyStatusList(ctx: CommandContext): Promise<string> {
+  const listId = mdocStatusListId(REVOCATION_JOURNEY_STATUS_CONFIG_ID);
+  const target = statusConfigRef(ctx, listId);
   const outcome = await createRevocationJourneyStatusList(
     (path, body) => ctx.orgClient.post(path, body),
     target,
-    revocationJourneyStatusRequest(ctx),
+    await revocationJourneyStatusRequest(ctx),
   );
   if (outcome === 'exists') {
     console.log('   [SKIP] Revocation journey status list already exists');
-    return;
+  } else {
+    console.log(`   [OK] Revocation journey status list uses a ${STATUS_LIST_TEST_TTL_SECONDS}s TTL`);
   }
-  console.log(`   [OK] Revocation journey status list uses a ${STATUS_LIST_TEST_TTL_SECONDS}s TTL`);
+  return listId;
 }
 
 /** Create TokenStatusList CWT configuration */
 export async function setupCreateStatusConfiguration(ctx: CommandContext): Promise<void> {
   const step = ctx.nextStep();
   ctx.log('Create TokenStatusList CWT configuration', 'SETUP');
-  await loadDocumentSignerPem(ctx);
 
   const { created } = await ctx.tolerantCreate('Status configuration', async () => {
     const request = {
       kid: `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`,
-      x5Chain: [ctx.ctx.docSignerPem],
+      x5Chain: [await mdocStatusSigner(ctx)],
       config: {
         type: 'TokenStatusList',
         format: 'CWT',
@@ -198,7 +196,7 @@ export async function setupCreateStatusConfiguration(ctx: CommandContext): Promi
     };
     ctx.saveJson('create-status-configuration-request.json', request, step);
     const response = await ctx.orgClient.post(
-      `/v1/${ctx.tenantPath}.${RESOURCES.credentialStatus}.${STATUS_CONFIG_IDS.tokenStatusListCwt}/credential-status-service-api/status-credential/create`,
+      `/v1/${ctx.tenantPath}.${RESOURCES.credentialStatus}.${mdocStatusListId()}/credential-status-service-api/status-credential/create`,
       request
     );
     ctx.saveJson('create-status-configuration-response.json', response.data, step);
