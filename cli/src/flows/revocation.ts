@@ -16,7 +16,6 @@ import { CommandContext } from '../context.js';
 import { RESOURCES, defaultWalletKeyReference } from '../config.js';
 import {
   ensureRevocationJourneyStatusList,
-  REVOCATION_JOURNEY_STATUS_CONFIG_ID,
   STATUS_LIST_TEST_TTL_SECONDS,
 } from '../commands/setup/status.js';
 import { setupLogin } from '../commands/setup/index.js';
@@ -67,8 +66,8 @@ export async function flowCredentialRevocation(ctx: CommandContext): Promise<voi
     await clearWalletCredentials(ctx);
     
     console.log('\n--- Step 2: Issue credential with status ---\n');
-    await ensureRevocationJourneyStatusList(ctx);
-    await runCreateCredentialOffer(ctx, true, REVOCATION_JOURNEY_STATUS_CONFIG_ID);
+    const listId = await ensureRevocationJourneyStatusList(ctx);
+    await runCreateCredentialOffer(ctx, true, listId);
     await runWalletReceiveCredential(ctx);
     
     console.log('\n--- Step 3: Verify credential (should succeed) ---\n');
@@ -77,7 +76,7 @@ export async function flowCredentialRevocation(ctx: CommandContext): Promise<voi
     await runAssertFinalStatus(ctx);
     
     console.log('\n--- Step 4: Revoke credential ---\n');
-    await runRevokeCredential(ctx, REVOCATION_JOURNEY_STATUS_CONFIG_ID);
+    await runRevokeCredential(ctx, listId);
     await waitForStatusListFreshness();
     
     console.log('\n--- Step 5: Verify revoked credential (should fail) ---\n');
@@ -86,7 +85,7 @@ export async function flowCredentialRevocation(ctx: CommandContext): Promise<voi
     await runAssertFinalStatusFailed(ctx);
     
     console.log('\n--- Step 6: Unrevoke credential ---\n');
-    await runUnrevokeCredential(ctx, REVOCATION_JOURNEY_STATUS_CONFIG_ID);
+    await runUnrevokeCredential(ctx, listId);
     await waitForStatusListFreshness();
     
     console.log('\n--- Step 7: Verify unrevoked credential (should succeed) ---\n');

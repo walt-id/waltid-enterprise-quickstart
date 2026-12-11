@@ -35,6 +35,9 @@ export interface UpsertGeneratedCertificateRequest {
   createStrategy?: 'CREATE_NONE' | 'CREATE_ONE' | 'CREATE_ALL';
   storeRef?: string;
   certificateProfile?: string;
+  certificatePolicyOids?: string[];
+  authorityInfoAccessCaIssuerUris?: string[];
+  authorityInfoAccessOcspResponderUris?: string[];
   selfSigned?: boolean;
   issuerKeyRef?: string;
   issuerCertificateRef?: string;
@@ -193,6 +196,48 @@ export async function setupImportKeys(ctx: CommandContext): Promise<void> {
       console.log(`   [OK] ${key.name} imported`);
     }
   }
+}
+
+/** Issue the PID provider leaf for this signing key under the Quickstart's PID CA. */
+export async function ensurePidProviderChain(
+  ctx: CommandContext,
+  signingKeyId: string = KEY_IDS.issuerSigningKey
+): Promise<[string, string]> {
+  const caId = CERT_IDS.pidIacaCert;
+  const caKey = kmsKeyRef(ctx, caId);
+  async function createOrRead(id: string, request: UpsertGeneratedCertificateRequest): Promise<string> {
+    const created = await ctx.tolerantCreate(id, () =>
+      createGeneratedCertificate(ctx, id, request, id, ctx.nextStep(), { createOnly: true }));
+    const pem = created.result ?? await getStoredCertificatePem(ctx, id);
+    if (!pem) throw new Error(`Certificate '${id}' could not be loaded from the linked store.`);
+    return pem;
+  }
+
+  let ca = await getStoredCertificatePem(ctx, caId);
+  if (!ca) {
+    await ctx.tolerantCreate('PID provider CA key', () => ctx.orgClient.post(
+      `/v1/${caKey}/kms-service-api/keys/generate`, { backend: 'jwk', keyType: 'secp256r1' }
+    ));
+    ca = await createOrRead(caId, {
+      selfSigned: true, certificateProfile: CERT_PROFILES.isoIacaRoot, subjectKeyRef: caKey,
+      subjectDn: 'C=US,CN=Quickstart PID CA,O=Quickstart PID Authority',
+      ...certificateValidityWindow(CERT_VALIDITY_DAYS.iaca),
+      issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
+      metadata: { vicalDocType: [PID_DOC_TYPE] },
+    });
+  }
+  const leafId = `pid-provider-${signingKeyId}`;
+  const leaf = await getStoredCertificatePem(ctx, leafId) ?? await createOrRead(leafId, {
+    certificateProfile: 'etsi-pid-provider',
+    issuerCertificateRef: x509StoreCertificateRef(ctx, caId), issuerKeyRef: caKey,
+    subjectKeyRef: kmsKeyRef(ctx, signingKeyId),
+    subjectDn: 'C=US,CN=Quickstart PID Provider,O=Quickstart PID Provider,organizationIdentifier=NTRUS-DEMO1234',
+    certificatePolicyOids: ['1.3.6.1.4.1.55555.1.1'],
+    authorityInfoAccessCaIssuerUris: [process.env.PID_CA_ISSUERS_URL || 'https://ca.example.org/quickstart-pid.cer'],
+    authorityInfoAccessOcspResponderUris: [process.env.PID_OCSP_URL || 'https://ocsp.example.org'],
+    ...certificateValidityWindow(CERT_VALIDITY_DAYS.documentSigner),
+  });
+  return [leaf, ca];
 }
 
 /** Create IACA certificate */

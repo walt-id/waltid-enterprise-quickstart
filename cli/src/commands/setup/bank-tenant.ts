@@ -17,6 +17,7 @@ import {
   BANK_ISSUER_CREDENTIAL_TYPE_KEYS,
 } from '../../bank-tenant-config.js';
 import { setupLogin } from './auth.js';
+import { verifyInstalledPidProfile } from './pid-profile.js';
 import {
   setupCreateTenant,
   setupCreateWallet,
@@ -24,6 +25,7 @@ import {
   setupLinkX509Dependencies,
 } from './tenant.js';
 import {
+  ensurePidProviderChain,
   setupImportKeys,
   setupCreateIacaCertificate,
   setupCreateDocumentSignerCertificate,
@@ -213,6 +215,7 @@ export async function setupBankCreateIssuerProfiles(ctx: CommandContext): Promis
     const step = ctx.nextStep();
     ctx.log(`Create issuer profile: ${credentialType.name}`, 'BANK-SETUP');
 
+    const pidChain = key === 'pid' ? await ensurePidProviderChain(ctx) : undefined;
     const { created } = await ctx.tolerantCreate(
       `Profile ${credentialType.profileSuffix}`,
       async () => {
@@ -225,7 +228,9 @@ export async function setupBankCreateIssuerProfiles(ctx: CommandContext): Promis
 
         // mdoc and SCA both sign with the issuer key. Attach that key's certificate
         // so verifiers can resolve the signer from x5c.
-        if (credentialType.format === 'mso_mdoc' || credentialType.profileSuffix === 'sca') {
+        if (pidChain) {
+          request.x5Chain = pidChain.map(pemEncodedCertificate => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate }));
+        } else if (credentialType.format === 'mso_mdoc' || credentialType.profileSuffix === 'sca') {
           const x5Chain = await buildIssuerSigningKeyX5Chain(ctx);
           if (!x5Chain) {
             throw new Error(
@@ -253,6 +258,8 @@ export async function setupBankCreateIssuerProfiles(ctx: CommandContext): Promis
 
     if (created) {
       console.log(`   [OK] Profile created: ${profileId}`);
+    } else if (pidChain) {
+      await verifyInstalledPidProfile(ctx, profileId, { issuerKeyId, credentialConfigurationId: credentialType.credentialConfigurationId, leaf: pidChain[0] });
     }
   }
 }

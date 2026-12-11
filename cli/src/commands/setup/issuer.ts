@@ -9,6 +9,8 @@
  * - Wallet attestation
  */
 
+import { verifyInstalledPidProfile } from './pid-profile.js';
+import { ensurePidProviderChain, getStoredCertificatePem } from './keys.js';
 import { CommandContext } from '../../context.js';
 import { RESOURCES, KEY_IDS, CERT_IDS, CREDENTIAL_TYPES, getCredentialType } from '../../config.js';
 
@@ -192,53 +194,29 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
   const step = ctx.nextStep();
   ctx.log('Create issuer credential profile', 'SETUP');
 
+  const type = getCredentialType();
+  const credType = CREDENTIAL_TYPES[type];
+  const target = `${ctx.tenantPath}.${RESOURCES.issuer}.${RESOURCES.issuerProfile}`;
+  const issuerKeyId = `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`;
+  const pidChain = type === 'pid' ? await ensurePidProviderChain(ctx) : undefined;
   const { created } = await ctx.tolerantCreate(
     'Issuer profile',
     async () => {
-      const credType = CREDENTIAL_TYPES[getCredentialType()];
-
-      // Ensure we have certificates
-      if (!ctx.ctx.docSignerPem) {
-        try {
-          const certResponse = await ctx.orgClient.get(
-            `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.docSignerCert}/x509-store-api/certificates`
-          );
-          ctx.ctx.docSignerPem = certResponse.data.data?.pem || certResponse.data.certificatePem || certResponse.data.pem;
-        } catch (e) {
-          throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
-        }
+      let chain: string[];
+      if (pidChain) {
+        chain = pidChain;
+      } else {
+        const leaf = ctx.ctx.docSignerPem || await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
+        if (!leaf) throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
+        const ca = ctx.ctx.iacaPem || await getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert);
+        chain = ca ? [leaf, ca] : [leaf];
       }
-      
-      if (!ctx.ctx.iacaPem) {
-        try {
-          const certResponse = await ctx.orgClient.get(
-            `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.vicalIacaCert}/x509-store-api/certificates`
-          );
-          ctx.ctx.iacaPem = certResponse.data.data?.pem || certResponse.data.certificatePem || certResponse.data.pem;
-        } catch (e) {
-          // IACA cert is optional for the chain
-        }
-      }
-
-      // Build the full x5c chain: [Document Signer (leaf), IACA (root)]
-      const x5Chain: Array<{ type: string; pemEncodedCertificate: string }> = [
-        {
-          type: 'pem-encoded-x509-certificate-descriptor',
-          pemEncodedCertificate: ctx.ctx.docSignerPem,
-        },
-      ];
-      
-      if (ctx.ctx.iacaPem) {
-        x5Chain.push({
-          type: 'pem-encoded-x509-certificate-descriptor',
-          pemEncodedCertificate: ctx.ctx.iacaPem,
-        });
-      }
+      const x5Chain = chain.map(pemEncodedCertificate => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate }));
 
       const request = {
         name: RESOURCES.issuerProfile,
         credentialConfigurationId: credType.docType,
-        issuerKeyId: `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`,
+        issuerKeyId,
         x5Chain,
         credentialData: {
           [credType.namespace]: credType.credentialData,
@@ -247,7 +225,7 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
       ctx.saveJson('create-issuer-profile-request.json', request, step);
 
       const response = await ctx.orgClient.post(
-        `/v2/${ctx.tenantPath}.${RESOURCES.issuer}.${RESOURCES.issuerProfile}/issuer-service-api/credentials/profiles`,
+        `/v2/${target}/issuer-service-api/credentials/profiles`,
         request
       );
       ctx.saveJson('create-issuer-profile-response.json', response.data, step);
@@ -257,6 +235,8 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
 
   if (created) {
     console.log(`   [OK] Issuer profile created`);
+  } else if (pidChain) {
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId: credType.docType, leaf: pidChain[0] });
   }
 }
 

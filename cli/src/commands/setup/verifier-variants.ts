@@ -28,7 +28,7 @@ import {
   CERT_VALIDITY_DAYS,
   CLIENT_AUTH_EKU_OID,
   CREDENTIAL_TYPES,
-  STATUS_CONFIG_IDS,
+  mdocStatusListId,
   defaultWalletDidReference,
   defaultWalletKeyReference,
   getCredentialType,
@@ -214,7 +214,7 @@ async function seedWalletCredentials(ctx: CommandContext, variants: VerifierVari
   // mDL from the primary issuer profile, which already carries the document signer chain to the IACA.
   const mdlProfile = `${ctx.tenantPath}.${RESOURCES.issuer}.${RESOURCES.issuerProfile}`;
   const mdocStatus = {
-    statusCredentialConfig: statusConfigRef(ctx, STATUS_CONFIG_IDS.tokenStatusListCwt),
+    statusCredentialConfig: statusConfigRef(ctx, mdocStatusListId()),
     initialStatus: '0x0',
   };
   if (variants.some((v) => v.format === 'mdoc' && !v.portrait)) {

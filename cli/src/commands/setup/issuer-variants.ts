@@ -23,7 +23,8 @@ import {
   CERT_VALIDITY_DAYS,
   CLI_IACA_IAN_URI,
   CLI_DS_CRL_URI,
-  STATUS_CONFIG_IDS,
+  getCredentialType,
+  mdocStatusListId,
 } from '../../config.js';
 import {
   IssuerVariant,
@@ -43,11 +44,13 @@ import {
 import {
   certificateValidityWindow,
   createGeneratedCertificate,
+  ensurePidProviderChain,
   getStoredCertificatePem,
   isoSubjectDn,
   kmsKeyRef,
   x509StoreCertificateRef,
 } from './keys.js';
+import { verifyInstalledPidProfile } from './pid-profile.js';
 import { linkIssuerToCredentialStatus, statusConfigRef } from './status.js';
 
 const PREFIX = 'ISSUER-VARIANTS';
@@ -226,9 +229,15 @@ export async function createVariantStatusList(
   docSignerPems: Map<string, string>
 ): Promise<void> {
   const keyId = variantSigningKeyId(variant);
-  const signer: Record<string, unknown> = variant.format === 'w3c'
-    ? { did: dids.get(keyId) }
-    : { x5c: [docSignerPems.get(variantDocSignerCertId(variant))] };
+  let signer: Record<string, unknown>;
+  if (variant.format === 'w3c') {
+    signer = { did: dids.get(keyId) };
+  } else if (variant.format === 'mdoc' && getCredentialType() === 'pid') {
+    const [providerLeaf] = await ensurePidProviderChain(ctx, keyId);
+    signer = { x5c: [providerLeaf] };
+  } else {
+    signer = { x5c: [docSignerPems.get(variantDocSignerCertId(variant))] };
+  }
   const config = {
     mdoc: { type: 'TokenStatusList', format: 'CWT' },
     sdjwt: { type: 'TokenStatusList', format: 'JWT' },
@@ -347,27 +356,33 @@ async function createVariantProfile(
   const profile = variantProfileName(variant);
   ctx.log(`Create profile for variant ${variant.name}`, PREFIX);
 
+  const issuerKeyId = kmsKeyRef(ctx, variantSigningKeyId(variant));
+  const credentialConfigurationId = variantCredentialConfigurationId(variant);
+  const pidChain = variant.format === 'mdoc' && getCredentialType() === 'pid'
+    ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant)) : undefined;
+  const statusList = variant.status ? statusConfigRef(ctx, variantStatusConfigId(variant)) : undefined;
   const { created } = await ctx.tolerantCreate(`Profile ${target}`, async () => {
     const { credentialData, mapping } = buildVariantCredentialData(variant);
     const request: Record<string, unknown> = {
       name: profile,
-      credentialConfigurationId: variantCredentialConfigurationId(variant),
-      issuerKeyId: kmsKeyRef(ctx, variantSigningKeyId(variant)),
+      credentialConfigurationId,
+      issuerKeyId,
       credentialData,
     };
     if (mapping) request.mapping = mapping;
 
     if (variant.format === 'mdoc') {
-      request.x5Chain = [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem].map(
+      const chain = pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
+      request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
       );
     }
     if (variant.format === 'w3c') {
       request.issuerDid = dids.get(variantSigningKeyId(variant));
     }
-    if (variant.status) {
+    if (statusList) {
       request.credentialStatus = {
-        statusCredentialConfig: statusConfigRef(ctx, variantStatusConfigId(variant)),
+        statusCredentialConfig: statusList,
         initialStatus: '0x0',
       };
     }
@@ -378,7 +393,11 @@ async function createVariantProfile(
     ctx.saveJson(`create-profile-${logName}-response.json`, response.data, step);
     return response;
   });
-  if (created) console.log(`   [OK] Profile created: ${target}`);
+  if (created) {
+    console.log(`   [OK] Profile created: ${target}`);
+  } else if (pidChain) {
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, leaf: pidChain[0], statusList });
+  }
 }
 
 /**
@@ -423,7 +442,7 @@ export async function runIssuerVariantsSetup(ctx: CommandContext): Promise<void>
   for (const variant of variants.filter((v) => v.status)) {
     statusLists.set(variantStatusConfigId(variant), variant);
   }
-  statusLists.delete(STATUS_CONFIG_IDS.tokenStatusListCwt);
+  statusLists.delete(mdocStatusListId());
   for (const variant of statusLists.values()) {
     await createVariantStatusList(ctx, variant, dids, docSignerPems);
   }

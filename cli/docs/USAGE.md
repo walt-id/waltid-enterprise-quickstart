@@ -22,6 +22,21 @@ cli/
 └── logs/                   # Runtime logs (gitignored)
 ```
 
+## PID document signing
+
+The default setup issues standard-namespace PID mdocs with an ETSI PID Provider certificate and includes its dedicated CA in the VICAL. Each configured issuer signing key has its own provider leaf. The mDL setup uses the ISO document signer.
+
+The sample CA certificate and OCSP URLs use reserved example domains. Set `PID_CA_ISSUERS_URL` to the HTTP or HTTPS location of your DER CA certificate and `PID_OCSP_URL` to your OCSP responder before creating provider certificates. Re-running setup reuses stored certificates.
+
+### Upgrading an installed PID profile
+
+Before enabling automatic PID verification, migrate any Quickstart standard-namespace PID profile that uses the ISO document signer. Setup creates the provider certificate for each issuer key. When a profile already exists, setup reads it back and reports any signing-key, signer or status-list mismatch. The error includes the profile endpoint.
+
+1. Run the corresponding tenant or issuer-variant setup to provision the provider chain and, for a status-enabled variant, its PID CWT list. Use an authorized Enterprise API token to `GET /v2/{profileTarget}/issuer-service-api/credentials/profiles`. The target is the full tenant, issuer service and profile path. The default profile is `{tenant}.issuer2.mdl-profile` even when it issues PIDs. The bank PID profile is `{tenant}.issuer2.pid`.
+2. Start with the complete GET response. Keep its credential configuration, claims, mappings, signing key and other settings. For the profile's actual KMS key, read the PEM for `pid-provider-{keyId}` and `pid-provider-ca` from `GET /v1/{tenant}.x509-store.{certificateId}/x509-store-api/certificates`. Set `x5Chain` to those PEMs in leaf-first order, using a `pem-encoded-x509-certificate-descriptor` with `pemEncodedCertificate` for each. If the profile uses the old Quickstart CWT list, change its `credentialStatus.statusCredentialConfig` to the matching list ending in `-pid` for that key. Preserve the other status settings and keep the old list published for previously issued credentials.
+3. `PUT` the edited profile to the same URL, then `GET` it again and rerun setup to confirm the stored signer and list. Issue and present a fresh PID before rolling out the verifier default. Reissue affected PIDs already held in wallets. Their issuer signatures still carry the original certificate.
+
+
 ## Quick Start
 
 ```bash
