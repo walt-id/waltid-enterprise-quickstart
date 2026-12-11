@@ -66,6 +66,7 @@ export const STATUS_CONFIG_IDS = {
 export const CERT_IDS = {
   vicalIacaCert: 'vical-iaca-cert',
   docSignerCert: 'vical-doc-signer-cert',
+  pidIacaCert: 'pid-provider-ca',
   vicalSignerCert: 'vical-signer-cert',
   verifierRequestSigningCert: 'verifier-request-signing-cert',
 } as const;

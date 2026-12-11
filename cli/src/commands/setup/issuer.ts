@@ -9,6 +9,7 @@
  * - Wallet attestation
  */
 
+import { ensurePidProviderChain, getStoredCertificatePem } from './keys.js';
 import { CommandContext } from '../../context.js';
 import { RESOURCES, KEY_IDS, CERT_IDS, CREDENTIAL_TYPES, getCredentialType } from '../../config.js';
 
@@ -197,43 +198,16 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
     async () => {
       const credType = CREDENTIAL_TYPES[getCredentialType()];
 
-      // Ensure we have certificates
-      if (!ctx.ctx.docSignerPem) {
-        try {
-          const certResponse = await ctx.orgClient.get(
-            `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.docSignerCert}/x509-store-api/certificates`
-          );
-          ctx.ctx.docSignerPem = certResponse.data.data?.pem || certResponse.data.certificatePem || certResponse.data.pem;
-        } catch (e) {
-          throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
-        }
+      let chain: string[];
+      if (getCredentialType() === 'pid') {
+        chain = await ensurePidProviderChain(ctx);
+      } else {
+        const leaf = ctx.ctx.docSignerPem || await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
+        if (!leaf) throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
+        const ca = ctx.ctx.iacaPem || await getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert);
+        chain = ca ? [leaf, ca] : [leaf];
       }
-      
-      if (!ctx.ctx.iacaPem) {
-        try {
-          const certResponse = await ctx.orgClient.get(
-            `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.vicalIacaCert}/x509-store-api/certificates`
-          );
-          ctx.ctx.iacaPem = certResponse.data.data?.pem || certResponse.data.certificatePem || certResponse.data.pem;
-        } catch (e) {
-          // IACA cert is optional for the chain
-        }
-      }
-
-      // Build the full x5c chain: [Document Signer (leaf), IACA (root)]
-      const x5Chain: Array<{ type: string; pemEncodedCertificate: string }> = [
-        {
-          type: 'pem-encoded-x509-certificate-descriptor',
-          pemEncodedCertificate: ctx.ctx.docSignerPem,
-        },
-      ];
-      
-      if (ctx.ctx.iacaPem) {
-        x5Chain.push({
-          type: 'pem-encoded-x509-certificate-descriptor',
-          pemEncodedCertificate: ctx.ctx.iacaPem,
-        });
-      }
+      const x5Chain = chain.map(pemEncodedCertificate => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate }));
 
       const request = {
         name: RESOURCES.issuerProfile,

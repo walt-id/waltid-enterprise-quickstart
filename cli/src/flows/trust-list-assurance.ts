@@ -1,3 +1,4 @@
+import { ensurePidProviderChain } from '../commands/setup/keys.js';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { basename } from 'path';
@@ -340,8 +341,12 @@ export async function flowTrustListAssurance(ctx: CommandContext): Promise<void>
     ctx.ctx.walletKeyRef ||= defaultWalletKeyReference(ctx.tenantPath);
     ctx.ctx.walletDid ||= defaultWalletDidReference(ctx.tenantPath);
 
-    const iacaPem = await retrieveCertificate(ctx, CERT_IDS.vicalIacaCert);
-    const leafPem = await retrieveCertificate(ctx, CERT_IDS.docSignerCert);
+    const [leafPem, iacaPem] = getCredentialType() === 'pid'
+      ? await ensurePidProviderChain(ctx)
+      : await Promise.all([
+          retrieveCertificate(ctx, CERT_IDS.docSignerCert),
+          retrieveCertificate(ctx, CERT_IDS.vicalIacaCert),
+        ]);
     const unrelatedPem = ctx.loadPemFile('vical-signer-cert.pem');
 
     console.log('\n--- A. Registry-owned certificate path ---');

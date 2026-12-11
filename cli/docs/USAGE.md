@@ -22,6 +22,12 @@ cli/
 └── logs/                   # Runtime logs (gitignored)
 ```
 
+## PID document signing
+
+The default setup issues standard-namespace PID mdocs with an ETSI PID Provider certificate and includes its dedicated CA in the VICAL. Each configured issuer signing key has its own provider leaf. The mDL setup uses the ISO document signer.
+
+The sample CA certificate and OCSP URLs use reserved example domains. Set `PID_CA_ISSUERS_URL` to the HTTP or HTTPS location of your DER CA certificate and `PID_OCSP_URL` to your OCSP responder before creating provider certificates. Re-running setup reuses stored certificates. For an existing PID profile created with the ISO signer, update its certificate chain to the provider leaf and CA through the Issuer2 profile API.
+
 ## Quick Start
 
 ```bash

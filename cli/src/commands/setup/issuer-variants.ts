@@ -14,6 +14,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { ensurePidProviderChain } from './keys.js';
+import { getCredentialType } from '../../config.js';
 import { CommandContext } from '../../context.js';
 import {
   RESOURCES,
@@ -358,7 +360,10 @@ async function createVariantProfile(
     if (mapping) request.mapping = mapping;
 
     if (variant.format === 'mdoc') {
-      request.x5Chain = [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem].map(
+      const chain = getCredentialType() === 'pid'
+        ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant))
+        : [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
+      request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
       );
     }
