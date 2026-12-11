@@ -361,18 +361,36 @@ function isAcceptedTrustSource(source?: TrustSourceSummary): boolean {
  * JAR PKIX uses the IACA PEM pin from pinWallet2RequestObjectTrustAnchor,
  * not this leaf.
  */
-export async function loadRelyingPartyIntoTrustRegistry(ctx: CommandContext): Promise<void> {
+export type RelyingPartyTrustSourceOptions = {
+  /** x509 store id of the request-signing leaf to trust */
+  certId: string;
+  sourceId: string;
+  entityId: string;
+  legalName: string;
+  sourceUrl: string;
+};
+
+const DEFAULT_RELYING_PARTY_SOURCE: RelyingPartyTrustSourceOptions = {
+  certId: CERT_IDS.verifierRequestSigningCert,
+  sourceId: 'journey-rp-local',
+  entityId: 'journey-test-rp',
+  legalName: 'Walt CLI Journey Test Relying Party',
+  sourceUrl: 'local://journey-rp',
+};
+
+export async function loadRelyingPartyIntoTrustRegistry(
+  ctx: CommandContext,
+  options: RelyingPartyTrustSourceOptions = DEFAULT_RELYING_PARTY_SOURCE
+): Promise<void> {
   const step = ctx.nextStep();
   ctx.log('Load relying-party identities into trust registry', 'FLOW');
 
-  const leafPem = await getStoredCertificatePem(ctx, CERT_IDS.verifierRequestSigningCert);
+  const { certId, sourceId, entityId, legalName, sourceUrl } = options;
+  const leafPem = await getStoredCertificatePem(ctx, certId);
   if (!leafPem) {
-    throw new Error(
-      'Verifier request-signing certificate not found. Run setup-create-verifier-request-signing-certificate first.'
-    );
+    throw new Error(`Verifier request-signing certificate ${certId} not found. Create it before loading it as a relying party.`);
   }
 
-  const sourceId = 'journey-rp-local';
   const existing = await getTrustSource(ctx, sourceId);
   if (isAcceptedTrustSource(existing)) {
     console.log(`   [SKIP] Journey relying-party trust source already loaded and accepted: ${sourceId}`);
@@ -383,8 +401,8 @@ export async function loadRelyingPartyIntoTrustRegistry(ctx: CommandContext): Pr
     sourceId,
     'US',
     [{
-      id: 'journey-test-rp',
-      legalName: 'Walt CLI Journey Test Relying Party',
+      id: entityId,
+      legalName,
       country: 'US',
       serviceName: 'OpenID4VP relying party',
       serviceType: RELYING_PARTY_SERVICE_TYPE,
@@ -393,22 +411,22 @@ export async function loadRelyingPartyIntoTrustRegistry(ctx: CommandContext): Pr
     LOTE_TYPE_EU_WRP_RC_PROVIDERS
   );
 
-  ctx.saveJson('journey-rp-lote-source.json', loteSource, step);
+  ctx.saveJson(`${sourceId}-lote-source.json`, loteSource, step);
 
   const request = {
     sourceId,
     content: JSON.stringify(loteSource),
-    sourceUrl: 'local://journey-rp',
+    sourceUrl,
     acceptancePolicy: 'ALLOW_UNSIGNED',
   };
-  ctx.saveJson('load-journey-rp-request.json', request, step);
+  ctx.saveJson(`load-${sourceId}-request.json`, request, step);
 
   try {
     const response = await ctx.orgClient.post(
       `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/sources/load`,
       request
     );
-    ctx.saveJson('load-journey-rp-response.json', response.data, step);
+    ctx.saveJson(`load-${sourceId}-response.json`, response.data, step);
 
     if (!response.data.success || response.data.assurance?.accepted === false) {
       throw new Error(
