@@ -50,6 +50,7 @@ import {
   kmsKeyRef,
   x509StoreCertificateRef,
 } from './keys.js';
+import { verifyInstalledPidProfile } from './pid-profile.js';
 import { linkIssuerToCredentialStatus, statusConfigRef } from './status.js';
 
 const PREFIX = 'ISSUER-VARIANTS';
@@ -355,20 +356,23 @@ async function createVariantProfile(
   const profile = variantProfileName(variant);
   ctx.log(`Create profile for variant ${variant.name}`, PREFIX);
 
+  const issuerKeyId = kmsKeyRef(ctx, variantSigningKeyId(variant));
+  const credentialConfigurationId = variantCredentialConfigurationId(variant);
+  const pidChain = variant.format === 'mdoc' && getCredentialType() === 'pid'
+    ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant)) : undefined;
+  const statusList = variant.status ? statusConfigRef(ctx, variantStatusConfigId(variant)) : undefined;
   const { created } = await ctx.tolerantCreate(`Profile ${target}`, async () => {
     const { credentialData, mapping } = buildVariantCredentialData(variant);
     const request: Record<string, unknown> = {
       name: profile,
-      credentialConfigurationId: variantCredentialConfigurationId(variant),
-      issuerKeyId: kmsKeyRef(ctx, variantSigningKeyId(variant)),
+      credentialConfigurationId,
+      issuerKeyId,
       credentialData,
     };
     if (mapping) request.mapping = mapping;
 
     if (variant.format === 'mdoc') {
-      const chain = getCredentialType() === 'pid'
-        ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant))
-        : [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
+      const chain = pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
       request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
       );
@@ -376,9 +380,9 @@ async function createVariantProfile(
     if (variant.format === 'w3c') {
       request.issuerDid = dids.get(variantSigningKeyId(variant));
     }
-    if (variant.status) {
+    if (statusList) {
       request.credentialStatus = {
-        statusCredentialConfig: statusConfigRef(ctx, variantStatusConfigId(variant)),
+        statusCredentialConfig: statusList,
         initialStatus: '0x0',
       };
     }
@@ -389,7 +393,11 @@ async function createVariantProfile(
     ctx.saveJson(`create-profile-${logName}-response.json`, response.data, step);
     return response;
   });
-  if (created) console.log(`   [OK] Profile created: ${target}`);
+  if (created) {
+    console.log(`   [OK] Profile created: ${target}`);
+  } else if (pidChain) {
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, leaf: pidChain[0], statusList });
+  }
 }
 
 /**

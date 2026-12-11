@@ -9,6 +9,7 @@
  * - Wallet attestation
  */
 
+import { verifyInstalledPidProfile } from './pid-profile.js';
 import { ensurePidProviderChain, getStoredCertificatePem } from './keys.js';
 import { CommandContext } from '../../context.js';
 import { RESOURCES, KEY_IDS, CERT_IDS, CREDENTIAL_TYPES, getCredentialType } from '../../config.js';
@@ -193,14 +194,17 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
   const step = ctx.nextStep();
   ctx.log('Create issuer credential profile', 'SETUP');
 
+  const type = getCredentialType();
+  const credType = CREDENTIAL_TYPES[type];
+  const target = `${ctx.tenantPath}.${RESOURCES.issuer}.${RESOURCES.issuerProfile}`;
+  const issuerKeyId = `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`;
+  const pidChain = type === 'pid' ? await ensurePidProviderChain(ctx) : undefined;
   const { created } = await ctx.tolerantCreate(
     'Issuer profile',
     async () => {
-      const credType = CREDENTIAL_TYPES[getCredentialType()];
-
       let chain: string[];
-      if (getCredentialType() === 'pid') {
-        chain = await ensurePidProviderChain(ctx);
+      if (pidChain) {
+        chain = pidChain;
       } else {
         const leaf = ctx.ctx.docSignerPem || await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
         if (!leaf) throw new Error('Document signer certificate not found. Run setup-create-document-signer-certificate first.');
@@ -212,7 +216,7 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
       const request = {
         name: RESOURCES.issuerProfile,
         credentialConfigurationId: credType.docType,
-        issuerKeyId: `${ctx.tenantPath}.${RESOURCES.kms}.${KEY_IDS.issuerSigningKey}`,
+        issuerKeyId,
         x5Chain,
         credentialData: {
           [credType.namespace]: credType.credentialData,
@@ -221,7 +225,7 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
       ctx.saveJson('create-issuer-profile-request.json', request, step);
 
       const response = await ctx.orgClient.post(
-        `/v2/${ctx.tenantPath}.${RESOURCES.issuer}.${RESOURCES.issuerProfile}/issuer-service-api/credentials/profiles`,
+        `/v2/${target}/issuer-service-api/credentials/profiles`,
         request
       );
       ctx.saveJson('create-issuer-profile-response.json', response.data, step);
@@ -231,6 +235,8 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
 
   if (created) {
     console.log(`   [OK] Issuer profile created`);
+  } else if (pidChain) {
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId: credType.docType, leaf: pidChain[0] });
   }
 }
 
