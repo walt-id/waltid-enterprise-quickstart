@@ -91,6 +91,28 @@ test('a duplicate-looking failure is propagated when the source stays unaccepted
   assert.equal(client.posts.length, 1);
 });
 
+test('a second RP leaf loads as its own source and skips once accepted', async () => {
+  const { ctx, client } = context();
+  const options = {
+    certId: 'aws-kms-verifier-request-signing-cert',
+    sourceId: 'journey-rp-aws-kms-local',
+    entityId: 'journey-test-rp-aws-kms',
+    legalName: 'Walt CLI Journey Test Relying Party (AWS KMS)',
+    sourceUrl: 'local://journey-rp-aws-kms',
+  };
+  client.sources = [{ sourceId: 'journey-rp-local', assurance: { accepted: true } }];
+  await loadRelyingPartyIntoTrustRegistry(ctx, options);
+  assert.equal(client.posts.length, 1);
+  const body = client.posts[0] as { sourceId: string; sourceUrl: string; content: string };
+  assert.equal(body.sourceId, 'journey-rp-aws-kms-local');
+  assert.equal(body.sourceUrl, 'local://journey-rp-aws-kms');
+  assert.match(body.content, /journey-test-rp-aws-kms/);
+
+  client.sources.push({ sourceId: 'journey-rp-aws-kms-local', assurance: { accepted: true } });
+  await loadRelyingPartyIntoTrustRegistry(ctx, options);
+  assert.equal(client.posts.length, 1);
+});
+
 test('Wallet2 Request Object trust pins the IACA CA', async () => {
   const { ctx, client } = context();
   await pinWallet2RequestObjectTrustAnchor(ctx);
