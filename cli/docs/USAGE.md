@@ -34,6 +34,12 @@ npx tsx walt.ts --recreate
 npx tsx walt.ts
 ```
 
+## Signing Certificate Profiles
+
+The default `CREDENTIAL_TYPE=pid` setup creates an ETSI PID Provider signer. `CREDENTIAL_TYPE=mdl` uses an ISO 18013-5 document signer. These profiles match Verifier2's automatic certificate-profile checks.
+
+Setup reuses stored certificates. When upgrading an existing ISO-only PID setup, replace the issuer's signing certificate with an ETSI PID Provider certificate and reissue existing PID credentials. Re-running setup alone does not replace the old certificate.
+
 ## Commands Reference
 
 ### System Commands
