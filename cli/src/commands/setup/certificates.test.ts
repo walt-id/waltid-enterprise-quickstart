@@ -6,10 +6,80 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { CommandContext } from '../../context.js';
+import { CERT_IDS, CERT_PROFILES, createConfig } from '../../config.js';
 import { importCertificate, readSigningMaterial, validateCertificateChain, parseCertificates } from './certificates.js';
 import { HttpClient } from '../../http/client.js';
-import { createGeneratedCertificate } from './keys.js';
+import { createGeneratedCertificate, setupCreateDocumentSignerCertificate, setupCreateIacaCertificate } from './keys.js';
 import { scaPidContext, readScaPidConfig, signerCertificateRequirements } from '../../sca-pid-config.js';
+
+test('default PID and explicit mDL setup select their signing certificate profiles', async () => {
+  const previous = process.env.CREDENTIAL_TYPE;
+  const directory = await mkdtemp(join(tmpdir(), 'signer-profile-'));
+  try {
+    for (const type of [undefined, 'mdl']) {
+      if (type === undefined) delete process.env.CREDENTIAL_TYPE;
+      else process.env.CREDENTIAL_TYPE = type;
+      const ctx = new CommandContext(createConfig(fileURLToPath(new URL('../../../../', import.meta.url))), directory);
+      const requests: Record<string, any>[] = [];
+      const stored = new Map<string, string>();
+      Object.assign(ctx, { orgClient: {
+        async get(path: string) {
+          const id = path.includes(CERT_IDS.docSignerCert) ? CERT_IDS.docSignerCert : CERT_IDS.vicalIacaCert;
+          if (!stored.has(id)) throw new Error('Certificate not found');
+          return { data: { certificatePem: stored.get(id) } };
+        },
+        async put(path: string, body: Record<string, any>) {
+          requests.push(body);
+          const id = path.includes(CERT_IDS.docSignerCert) ? CERT_IDS.docSignerCert : CERT_IDS.vicalIacaCert;
+          stored.set(id, `-----BEGIN CERTIFICATE-----\n${id}\n-----END CERTIFICATE-----`);
+          return { data: { certificatePem: stored.get(id) } };
+        },
+      } });
+      await setupCreateIacaCertificate(ctx);
+      await setupCreateDocumentSignerCertificate(ctx);
+      assert.equal(requests.length, 2);
+      assert.match(requests[0].subjectDn, /O=Walt CLI Example Provider/);
+      const signer = requests[1];
+      assert.equal(signer.certificateProfile, type === 'mdl' ? CERT_PROFILES.isoDocumentSigner : CERT_PROFILES.etsiPidProvider);
+      if (type === 'mdl') {
+        assert.ok(signer.crlDistributionPointUri);
+        assert.equal(signer.certificatePolicyOids, undefined);
+      } else {
+        assert.match(signer.subjectDn, /organizationIdentifier=NTRUS-EXAMPLE/);
+        assert.ok(signer.certificatePolicyOids.length);
+        assert.ok(signer.authorityInfoAccessCaIssuerUris.length);
+        assert.ok(signer.authorityInfoAccessOcspResponderUris.length);
+      }
+      // Reusing the stored certificates must not issue replacements.
+      await setupCreateIacaCertificate(ctx);
+      await setupCreateDocumentSignerCertificate(ctx);
+      assert.equal(requests.length, 2);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CREDENTIAL_TYPE;
+    else process.env.CREDENTIAL_TYPE = previous;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('signer setup rejects an unsupported credential type and missing issuing CA', async () => {
+  const previous = process.env.CREDENTIAL_TYPE;
+  const directory = await mkdtemp(join(tmpdir(), 'missing-signer-ca-'));
+  try {
+    const ctx = new CommandContext(createConfig(fileURLToPath(new URL('../../../../', import.meta.url))), directory);
+    Object.assign(ctx, { orgClient: { async get() { throw new Error('Not found'); } } });
+    process.env.CREDENTIAL_TYPE = 'unknown';
+    await assert.rejects(setupCreateDocumentSignerCertificate(ctx), /Unsupported CREDENTIAL_TYPE/);
+    delete process.env.CREDENTIAL_TYPE;
+    await assert.rejects(setupCreateDocumentSignerCertificate(ctx), /IACA certificate not found/);
+  } finally {
+    if (previous === undefined) delete process.env.CREDENTIAL_TYPE;
+    else process.env.CREDENTIAL_TYPE = previous;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('registered material requires approved key, purpose, DNS SAN, private input and independent chain', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'registered-certificate-'));
