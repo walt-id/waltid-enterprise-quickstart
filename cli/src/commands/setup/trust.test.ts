@@ -6,6 +6,7 @@ import test from 'node:test';
 import { CommandContext } from '../../context.js';
 import { Config } from '../../config.js';
 import {
+  ensureIssuerTrustSource,
   loadRelyingPartyIntoTrustRegistry,
   pinWallet2RequestObjectTrustAnchor,
 } from './trust.js';
@@ -111,4 +112,16 @@ test('an already pinned IACA is not written again', async () => {
   };
   await pinWallet2RequestObjectTrustAnchor(ctx);
   assert.equal(client.puts.length, 0);
+});
+
+test('an existing mDL anchor cannot satisfy PID issuer trust', async () => {
+  const { ctx, client } = context();
+  client.sources = [{ sourceId: 'journey-iaca-local', assurance: { accepted: true } }];
+  assert.equal(await ensureIssuerTrustSource(ctx, 'mdl', IACA_PEM), 'journey-iaca-local');
+  assert.equal(await ensureIssuerTrustSource(ctx, 'pid', PEM), 'journey-pid-ca-local');
+  assert.equal(client.posts.length, 1);
+  const { content } = client.posts[0] as { content: string };
+  assert.ok(content.includes('urn:waltid:trust-service:pid-issuer'));
+  assert.ok(content.includes('MIIB'));
+  assert.ok(!content.includes('urn:waltid:trust-service:mdl-issuer'));
 });

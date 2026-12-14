@@ -18,6 +18,7 @@ import { setupLogin } from '../commands/setup/index.js';
 import {
   certificateValidityWindow,
   createGeneratedCertificate,
+  ensurePidProviderChain,
   getStoredCertificatePem,
   isoSubjectDn,
   kmsKeyRef,
@@ -186,13 +187,13 @@ async function createWalletWithProvider(ctx: CommandContext, run: string, pki: P
 
 async function prepareRun(ctx: CommandContext): Promise<Run> {
   const id = process.env.WPT_RUN_ID || `wpt-${Date.now().toString(36)}`;
-  const docSignerPem = await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
-  if (!docSignerPem) {
-    throw new Error(
-      `Document signer certificate '${CERT_IDS.docSignerCert}' not found. Run the default setup first: npx tsx walt.ts`
-    );
-  }
-  const iacaPem = await getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert);
+  const [docSignerPem, iacaPem] = getCredentialType() === 'pid'
+    ? await ensurePidProviderChain(ctx)
+    : await Promise.all([
+        getStoredCertificatePem(ctx, CERT_IDS.docSignerCert),
+        getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert),
+      ]);
+  if (!docSignerPem) throw new Error('Document signer certificate not found. Run the default setup first.');
   console.log(`   Run id: ${id}`);
   const pki = await createProviderPki(ctx, id);
   const listSigner = await createListSigner(ctx, id);

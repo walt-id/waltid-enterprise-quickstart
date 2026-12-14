@@ -22,7 +22,6 @@ import {
   CLIENT_AUTH_EKU_OID,
   MDL_DOC_TYPE,
   PID_DOC_TYPE,
-  getCredentialType,
 } from '../../config.js';
 
 /** GeneralName entry used by subject/issuer alternative names */
@@ -36,6 +35,9 @@ export interface UpsertGeneratedCertificateRequest {
   createStrategy?: 'CREATE_NONE' | 'CREATE_ONE' | 'CREATE_ALL';
   storeRef?: string;
   certificateProfile?: string;
+  certificatePolicyOids?: string[];
+  authorityInfoAccessCaIssuerUris?: string[];
+  authorityInfoAccessOcspResponderUris?: string[];
   selfSigned?: boolean;
   issuerKeyRef?: string;
   issuerCertificateRef?: string;
@@ -49,9 +51,6 @@ export interface UpsertGeneratedCertificateRequest {
   basicConstraintsCa?: boolean;
   issuerAlternativeNames?: X509GeneralName[];
   crlDistributionPointUri?: string;
-  authorityInfoAccessCaIssuerUris?: string[];
-  authorityInfoAccessOcspResponderUris?: string[];
-  certificatePolicyOids?: string[];
   metadata?: Record<string, unknown>;
 }
 
@@ -61,7 +60,6 @@ export function isoSubjectDn(parts: {
   commonName: string;
   stateOrProvinceName?: string;
   organizationName?: string;
-  organizationIdentifier?: string;
   localityName?: string;
 }): string {
   return [
@@ -69,7 +67,6 @@ export function isoSubjectDn(parts: {
     `CN=${parts.commonName}`,
     parts.stateOrProvinceName ? `ST=${parts.stateOrProvinceName}` : undefined,
     parts.organizationName ? `O=${parts.organizationName}` : undefined,
-    parts.organizationIdentifier ? `organizationIdentifier=${parts.organizationIdentifier}` : undefined,
     parts.localityName ? `L=${parts.localityName}` : undefined,
   ]
     .filter((value): value is string => Boolean(value))
@@ -201,6 +198,48 @@ export async function setupImportKeys(ctx: CommandContext): Promise<void> {
   }
 }
 
+/** Issue the PID provider leaf for this signing key under the Quickstart's PID CA. */
+export async function ensurePidProviderChain(
+  ctx: CommandContext,
+  signingKeyId: string = KEY_IDS.issuerSigningKey
+): Promise<[string, string]> {
+  const caId = CERT_IDS.pidIacaCert;
+  const caKey = kmsKeyRef(ctx, caId);
+  async function createOrRead(id: string, request: UpsertGeneratedCertificateRequest): Promise<string> {
+    const created = await ctx.tolerantCreate(id, () =>
+      createGeneratedCertificate(ctx, id, request, id, ctx.nextStep(), { createOnly: true }));
+    const pem = created.result ?? await getStoredCertificatePem(ctx, id);
+    if (!pem) throw new Error(`Certificate '${id}' could not be loaded from the linked store.`);
+    return pem;
+  }
+
+  let ca = await getStoredCertificatePem(ctx, caId);
+  if (!ca) {
+    await ctx.tolerantCreate('PID provider CA key', () => ctx.orgClient.post(
+      `/v1/${caKey}/kms-service-api/keys/generate`, { backend: 'jwk', keyType: 'secp256r1' }
+    ));
+    ca = await createOrRead(caId, {
+      selfSigned: true, certificateProfile: CERT_PROFILES.isoIacaRoot, subjectKeyRef: caKey,
+      subjectDn: 'C=US,CN=Quickstart PID CA,O=Quickstart PID Authority',
+      ...certificateValidityWindow(CERT_VALIDITY_DAYS.iaca),
+      issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
+      metadata: { vicalDocType: [PID_DOC_TYPE] },
+    });
+  }
+  const leafId = `pid-provider-${signingKeyId}`;
+  const leaf = await getStoredCertificatePem(ctx, leafId) ?? await createOrRead(leafId, {
+    certificateProfile: 'etsi-pid-provider',
+    issuerCertificateRef: x509StoreCertificateRef(ctx, caId), issuerKeyRef: caKey,
+    subjectKeyRef: kmsKeyRef(ctx, signingKeyId),
+    subjectDn: 'C=US,CN=Quickstart PID Provider,O=Quickstart PID Provider,organizationIdentifier=NTRUS-DEMO1234',
+    certificatePolicyOids: ['1.3.6.1.4.1.55555.1.1'],
+    authorityInfoAccessCaIssuerUris: [process.env.PID_CA_ISSUERS_URL || 'https://ca.example.org/quickstart-pid.cer'],
+    authorityInfoAccessOcspResponderUris: [process.env.PID_OCSP_URL || 'https://ocsp.example.org'],
+    ...certificateValidityWindow(CERT_VALIDITY_DAYS.documentSigner),
+  });
+  return [leaf, ca];
+}
+
 /** Create IACA certificate */
 export async function setupCreateIacaCertificate(ctx: CommandContext): Promise<void> {
   const step = ctx.nextStep();
@@ -220,7 +259,7 @@ export async function setupCreateIacaCertificate(ctx: CommandContext): Promise<v
       selfSigned: true,
       certificateProfile: CERT_PROFILES.isoIacaRoot,
       subjectKeyRef: kmsKeyRef(ctx, KEY_IDS.vicalIacaKey),
-      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Test IACA', organizationName: 'Walt CLI Example Provider' }),
+      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Test IACA' }),
       ...certificateValidityWindow(CERT_VALIDITY_DAYS.iaca),
       issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
       metadata: {
@@ -238,7 +277,6 @@ export async function setupCreateIacaCertificate(ctx: CommandContext): Promise<v
 
 /** Create document signer certificate */
 export async function setupCreateDocumentSignerCertificate(ctx: CommandContext): Promise<void> {
-  const pid = getCredentialType() === 'pid';
   const step = ctx.nextStep();
   ctx.log('Create document signer certificate', 'SETUP');
 
@@ -260,23 +298,14 @@ export async function setupCreateDocumentSignerCertificate(ctx: CommandContext):
     ctx,
     CERT_IDS.docSignerCert,
     {
-      certificateProfile: pid ? CERT_PROFILES.etsiPidProvider : CERT_PROFILES.isoDocumentSigner,
+      certificateProfile: CERT_PROFILES.isoDocumentSigner,
       issuerCertificateRef: x509StoreCertificateRef(ctx, CERT_IDS.vicalIacaCert),
       issuerKeyRef: kmsKeyRef(ctx, KEY_IDS.vicalIacaKey),
       subjectKeyRef: kmsKeyRef(ctx, KEY_IDS.issuerSigningKey),
-      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Document Signer',
-        ...(pid ? { organizationName: 'Walt CLI Example Provider', organizationIdentifier: 'NTRUS-EXAMPLE' } : {}),
-      }),
+      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Document Signer' }),
       ...certificateValidityWindow(CERT_VALIDITY_DAYS.documentSigner),
-      ...(pid ? {
-        // Example policy and status endpoints describe the local test PKI, not a production trust service.
-        certificatePolicyOids: ['1.3.6.1.4.1.55555.1.1'],
-        authorityInfoAccessCaIssuerUris: [CLI_IACA_IAN_URI],
-        authorityInfoAccessOcspResponderUris: ['https://walt-cli.example/ocsp'],
-      } : {
-        issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
-        crlDistributionPointUri: CLI_DS_CRL_URI,
-      }),
+      issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
+      crlDistributionPointUri: CLI_DS_CRL_URI,
     },
     'doc-signer-cert',
     step

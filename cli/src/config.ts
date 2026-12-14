@@ -62,10 +62,16 @@ export const STATUS_CONFIG_IDS = {
   tokenStatusListCwt: 'token-status-list-cwt',
 } as const;
 
+/** Each PID status list advertises the provider leaf that signed the credential. */
+export function mdocStatusListId(baseId: string = STATUS_CONFIG_IDS.tokenStatusListCwt): string {
+  return getCredentialType() === 'pid' ? `${baseId}-pid` : baseId;
+}
+
 /** Certificate IDs */
 export const CERT_IDS = {
   vicalIacaCert: 'vical-iaca-cert',
   docSignerCert: 'vical-doc-signer-cert',
+  pidIacaCert: 'pid-provider-ca',
   vicalSignerCert: 'vical-signer-cert',
   verifierRequestSigningCert: 'verifier-request-signing-cert',
 } as const;
@@ -74,7 +80,6 @@ export const CERT_IDS = {
 export const CERT_PROFILES = {
   isoIacaRoot: 'iso-iaca-root',
   isoDocumentSigner: 'iso-document-signer',
-  etsiPidProvider: 'etsi-pid-provider',
 } as const;
 
 /**

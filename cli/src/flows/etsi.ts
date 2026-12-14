@@ -19,8 +19,8 @@
 
 import { mkdirSync } from 'fs';
 import { CommandContext } from '../context.js';
-import { CERT_IDS, KEY_IDS, RESOURCES, selectedMdocDcqlCredential, defaultWalletKeyReference } from '../config.js';
-import { MDL_ISSUER_SERVICE_TYPE } from '../trust-registry/index.js';
+import { CERT_IDS, KEY_IDS, RESOURCES, getCredentialType, selectedMdocDcqlCredential, defaultWalletKeyReference } from '../config.js';
+import { mdocIssuerServiceType } from '../trust-registry/index.js';
 import {
   getStoredCertificatePem,
   kmsKeyRef,
@@ -66,7 +66,7 @@ async function createEtsiVerificationSession(ctx: CommandContext): Promise<void>
     {
       policy: 'etsi-trust-list',
       expectedEntityType: 'PID_PROVIDER',
-      expectedServiceType: MDL_ISSUER_SERVICE_TYPE,
+      expectedServiceType: mdocIssuerServiceType(getCredentialType()),
       allowStaleSource: true,
       requireAuthenticated: false,
     },

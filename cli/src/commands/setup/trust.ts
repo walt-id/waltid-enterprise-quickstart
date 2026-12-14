@@ -10,7 +10,7 @@
 import { readFileSync, existsSync } from 'fs';
 import { basename } from 'path';
 import { CommandContext } from '../../context.js';
-import { RESOURCES, CERT_IDS } from '../../config.js';
+import { RESOURCES, CERT_IDS, getCredentialType, type CredentialType } from '../../config.js';
 import {
   getStoredCertificatePem,
   setupCreateVerifierRequestSigningCertificate,
@@ -20,7 +20,10 @@ import { linkVerifier2ToKms } from './tenant.js';
 import {
   buildCertificateAnchorLote,
   LOTE_TYPE_EU_WRP_RC_PROVIDERS,
-  MDL_ISSUER_SERVICE_TYPE,
+  mdocIssuerServiceType,
+  listTrustRegistrySources,
+  loadTrustSource,
+  requireSuccessfulLoad,
   RELYING_PARTY_SERVICE_TYPE,
 } from '../../trust-registry/index.js';
 
@@ -204,80 +207,48 @@ export async function importPublicTrustLists(ctx: CommandContext): Promise<void>
   }
 }
 
-/** Load local IACA certificate into trust registry */
-export async function loadIacaIntoTrustRegistry(ctx: CommandContext): Promise<void> {
+export async function ensureIssuerTrustSource(ctx: CommandContext, type: CredentialType, certificatePem: string): Promise<string> {
+  const isPid = type === 'pid';
+  const sourceId = isPid ? 'journey-pid-ca-local' : 'journey-iaca-local';
+  const sources = await listTrustRegistrySources(ctx);
+  const existing = sources.find(source => source.sourceId === sourceId)
+    ?? (!isPid ? sources.find(source => source.sourceId === 'trust-list-local-iaca') : undefined);
+  if (existing?.assurance?.accepted) return existing.sourceId;
+
   const step = ctx.nextStep();
-  ctx.log('Load local IACA certificate into trust registry', 'FLOW');
-  
-  // First, retrieve the IACA certificate PEM
-  let iacaPem = ctx.ctx.iacaPem;
-  if (!iacaPem) {
-    ctx.log('Retrieving IACA certificate...', 'FLOW');
-    try {
-      const certResp = await ctx.orgClient.get(
-        `/v1/${ctx.tenantPath}.${RESOURCES.x509Store}.${CERT_IDS.vicalIacaCert}/x509-store-api/certificates`
-      );
-      iacaPem = certResp.data.data?.pem || certResp.data.certificatePem || certResp.data.pem;
-      ctx.ctx.iacaPem = iacaPem;
-    } catch (error: any) {
-      throw new Error(`IACA certificate not found. Run full setup first: ${error.message}`);
-    }
-  }
-  
-  if (!iacaPem) {
-    throw new Error('IACA certificate PEM is empty');
-  }
-  
-  // Use a fixed sourceId so we can detect duplicates
-  const sourceId = 'journey-iaca-local';
-  
-  const loteSource = buildCertificateAnchorLote(sourceId, 'US', [{
-    id: 'journey-test-iaca',
-    legalName: 'Walt CLI Journey Test IACA',
+  const content = buildCertificateAnchorLote(sourceId, 'US', [{
+    id: isPid ? 'journey-test-pid-ca' : 'journey-test-iaca',
+    legalName: isPid ? 'Quickstart PID Authority' : 'Walt CLI Journey Test IACA',
     country: 'US',
-    serviceName: 'mDL issuing',
-    serviceType: MDL_ISSUER_SERVICE_TYPE,
-    certificatePem: iacaPem,
+    serviceName: isPid ? 'PID issuing' : 'mDL issuing',
+    serviceType: mdocIssuerServiceType(type),
+    certificatePem,
   }]);
-  
-  ctx.saveJson('journey-iaca-lote-source.json', loteSource, step);
-  
   const request = {
-    sourceId: sourceId,
-    content: JSON.stringify(loteSource),
+    sourceId,
     sourceUrl: 'local://journey-test',
-    acceptancePolicy: 'ALLOW_UNSIGNED',
+    content: JSON.stringify(content),
+    acceptancePolicy: 'ALLOW_UNSIGNED' as const,
   };
-  ctx.saveJson('load-journey-iaca-request.json', request, step);
-  
+  ctx.saveJson(`load-${sourceId}-request.json`, request, step);
   try {
-    const response = await ctx.orgClient.post(
-      `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/sources/load`,
-      request
-    );
-    ctx.saveJson('load-journey-iaca-response.json', response.data, step);
-    
-    if (!response.data.success) {
-      throw new Error(`Failed to load IACA trust source: ${response.data.error}`);
-    }
-    
-    ctx.ctx.trustRegistrySourceId = sourceId;
-    console.log(`   [OK] Journey IACA trust source loaded: ${sourceId}`);
-    console.log(`        Entities: ${response.data.entitiesLoaded || 0}`);
-    console.log(`        Services: ${response.data.servicesLoaded || 0}`);
-    console.log(`        Identities: ${response.data.identitiesLoaded || 0}`);
-  } catch (error: any) {
-    // Check for duplicate/already exists errors
-    const errMsg = error.message || error.response?.data?.message || '';
-    if (error.status === 409 || 
-        errMsg.includes('Duplicate target') || 
-        errMsg.includes('already exists') ||
-        errMsg.includes('Overwriting targets')) {
-      ctx.ctx.trustRegistrySourceId = sourceId;
-      console.log(`   [SKIP] Journey IACA trust source already exists: ${sourceId}`);
-    } else {
-      throw new Error(`Failed to load IACA trust source: ${errMsg}`);
-    }
+    const result = requireSuccessfulLoad(await loadTrustSource(ctx, request));
+    ctx.saveJson(`load-${sourceId}-response.json`, result, step);
+  } catch (error) {
+    if ((error as { status?: number }).status !== 409 || !isAcceptedTrustSource(await getTrustSource(ctx, sourceId))) throw error;
+  }
+  return sourceId;
+}
+
+/** The non-mdoc variants still use the original IACA when the mdoc credential is a PID. */
+export async function loadIacaIntoTrustRegistry(ctx: CommandContext): Promise<void> {
+  const iaca = ctx.ctx.iacaPem || await getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert);
+  if (!iaca) throw new Error('IACA certificate not found. Run full setup first.');
+  ctx.ctx.trustRegistrySourceId = await ensureIssuerTrustSource(ctx, 'mdl', iaca);
+  if (getCredentialType() === 'pid') {
+    const ca = await getStoredCertificatePem(ctx, CERT_IDS.pidIacaCert);
+    if (!ca) throw new Error('PID CA certificate not found. Run PID setup first.');
+    ctx.ctx.trustRegistrySourceId = await ensureIssuerTrustSource(ctx, 'pid', ca);
   }
 }
 
