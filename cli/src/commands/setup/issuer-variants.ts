@@ -396,7 +396,7 @@ async function createVariantProfile(
   if (created) {
     console.log(`   [OK] Profile created: ${target}`);
   } else if (pidChain) {
-    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, leaf: pidChain[0], statusList });
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, chain: pidChain, statusList });
   }
 }
 

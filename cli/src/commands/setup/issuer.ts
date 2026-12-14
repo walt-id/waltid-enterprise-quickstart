@@ -236,7 +236,7 @@ export async function setupCreateIssuerProfile(ctx: CommandContext): Promise<voi
   if (created) {
     console.log(`   [OK] Issuer profile created`);
   } else if (pidChain) {
-    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId: credType.docType, leaf: pidChain[0] });
+    await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId: credType.docType, chain: pidChain });
   }
 }
 

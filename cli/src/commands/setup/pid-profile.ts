@@ -10,24 +10,36 @@ interface InstalledProfile {
   credentialStatus?: Status | Status[];
 }
 
-/** Check the effective signer after a create conflict, leaving operator settings intact. */
+async function matchesPidChain(
+  ctx: CommandContext,
+  installed: Certificate[] | undefined,
+  expected: readonly [string, string],
+): Promise<boolean> {
+  if (installed?.length !== expected.length) return false;
+  for (const [index, certificate] of installed.entries()) {
+    let pem = typeof certificate === 'string' ? certificate : certificate?.pemEncodedCertificate;
+    if (typeof certificate === 'object' && certificate?.storedCertificateId) {
+      const path = `/v1/${encodeURIComponent(certificate.storedCertificateId)}/x509-store-api/certificates`;
+      const stored = await ctx.orgClient.get(path, { allow: [404] });
+      pem = extractCertificatePem(stored.data);
+    }
+    if (!pem || certificatePemToDerBase64(pem) !== certificatePemToDerBase64(expected[index])) return false;
+  }
+  return true;
+}
+
+/** Check the installed profile after a create conflict, leaving operator settings intact. */
 export async function verifyInstalledPidProfile(
   ctx: CommandContext,
   target: string,
-  expected: { issuerKeyId: string; credentialConfigurationId: string; leaf: string; statusList?: string },
+  expected: { issuerKeyId: string; credentialConfigurationId: string; chain: readonly [string, string]; statusList?: string },
 ): Promise<void> {
   const path = `/v2/${target}/issuer-service-api/credentials/profiles`;
   const { data } = await ctx.orgClient.get<InstalledProfile>(path);
-  const leaf = data.x5Chain?.[0];
-  let pem = typeof leaf === 'string' ? leaf : leaf?.pemEncodedCertificate;
-  if (typeof leaf === 'object' && leaf.storedCertificateId) {
-    const stored = await ctx.orgClient.get(`/v1/${encodeURIComponent(leaf.storedCertificateId)}/x509-store-api/certificates`);
-    pem = extractCertificatePem(stored.data);
-  }
   const differences: string[] = [];
   if (data.credentialConfigurationId !== expected.credentialConfigurationId) differences.push('credentialConfigurationId');
   if (data.issuerKeyId !== expected.issuerKeyId) differences.push('issuerKeyId');
-  if (!pem || certificatePemToDerBase64(pem) !== certificatePemToDerBase64(expected.leaf)) differences.push('x5Chain signer');
+  if (!await matchesPidChain(ctx, data.x5Chain, expected.chain)) differences.push('x5Chain signer or issuing CA');
   const statuses = [data.credentialStatus ?? []].flat();
   if (expected.statusList && !statuses.some(status => status.statusCredentialConfig === expected.statusList)) {
     differences.push(`credentialStatus (expected ${expected.statusList})`);

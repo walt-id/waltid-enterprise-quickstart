@@ -12,10 +12,18 @@ type ProfileRequest = {
   name: string;
   issuerKeyId: string;
   credentialConfigurationId: string;
-  x5Chain: { pemEncodedCertificate: string }[];
+  x5Chain: (string | ReturnType<typeof pemDescriptor> | ReturnType<typeof storedDescriptor>)[];
   credentialStatus?: { statusCredentialConfig: string };
   authorizedTransactionDataTypes?: string[];
 };
+
+function pemDescriptor(pemEncodedCertificate: string) {
+  return { type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate };
+}
+
+function storedDescriptor(id: string) {
+  return { type: 'x509-store-stored-certificate-descriptor', storedCertificateId: `org.bank.x509-store.${id}` };
+}
 
 function profileApi() {
   const installed = new Map<string, ProfileRequest>();
@@ -62,11 +70,11 @@ test('bank setup sends the provider chain for PID and the ISO signer for mDL and
   const { ctx, installed, reads } = profileApi();
   await setupBankCreateIssuerProfiles(ctx);
   const profile = (name: string) => installed.get(`/v2/org.bank.issuer2.${name}/issuer-service-api/credentials/profiles`)!;
-  assert.deepEqual(profile('pid').x5Chain.map(c => c.pemEncodedCertificate), ['PID provider', 'PID CA']);
+  assert.deepEqual(profile('pid').x5Chain, [pemDescriptor('PID provider'), pemDescriptor('PID CA')]);
   assert.equal(profile('pid').issuerKeyId, 'org.bank.kms.issuer-signing-key');
-  for (const name of ['mdl', 'sca']) assert.deepEqual(profile(name).x5Chain.map(c => c.pemEncodedCertificate), ['ISO signer']);
+  for (const name of ['mdl', 'sca']) assert.deepEqual(profile(name).x5Chain, [pemDescriptor('ISO signer')]);
   assert.deepEqual(profile('sca').authorizedTransactionDataTypes, ['urn:eudi:sca:payment:1', 'payment_card']);
-  profile('pid').x5Chain = profile('mdl').x5Chain;
+  profile('pid').x5Chain[1] = storedDescriptor('vical-iaca-cert');
   await assert.rejects(setupBankCreateIssuerProfiles(ctx), /x5Chain signer/);
   assert.deepEqual(reads, ['/v2/org.bank.issuer2.pid/issuer-service-api/credentials/profiles']);
 });
@@ -83,17 +91,23 @@ test('default and status-enabled PID setup detect old installed resources and ac
   for (const setup of [setupCreateIssuerProfile, runIssuerVariantsSetup]) {
     await setup(ctx);
     const [path, profile] = [...installed.entries()].at(-1)!;
-    const leaf = profile.x5Chain[0];
+    const [leaf, ca] = profile.x5Chain;
     const status = profile.credentialStatus;
     if (status) {
       profile.credentialStatus = { statusCredentialConfig: status.statusCredentialConfig.replace(/-pid$/, '') };
       await assert.rejects(setup(ctx), /credentialStatus/);
       profile.credentialStatus = status;
     }
-    profile.x5Chain[0] = { pemEncodedCertificate: 'ISO signer' };
+    profile.x5Chain[0] = pemDescriptor('ISO signer');
     await assert.rejects(setup(ctx), /x5Chain signer/);
-    profile.x5Chain[0] = leaf;
+    for (const chain of [[leaf, pemDescriptor('ISO CA')], [leaf], [leaf, ca, ca], [ca, leaf]]) {
+      profile.x5Chain = chain;
+      await assert.rejects(setup(ctx), /x5Chain/);
+    }
+    // Enterprise also accepts a legacy PEM string and a certificate-store reference.
+    profile.x5Chain = ['PID provider', storedDescriptor('pid-provider-ca')];
     await setup(ctx);
+    assert.deepEqual(profile.x5Chain, ['PID provider', storedDescriptor('pid-provider-ca')]);
     assert.equal(reads.at(-1), path);
   }
 });

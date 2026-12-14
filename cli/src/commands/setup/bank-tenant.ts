@@ -259,7 +259,7 @@ export async function setupBankCreateIssuerProfiles(ctx: CommandContext): Promis
     if (created) {
       console.log(`   [OK] Profile created: ${profileId}`);
     } else if (pidChain) {
-      await verifyInstalledPidProfile(ctx, profileId, { issuerKeyId, credentialConfigurationId: credentialType.credentialConfigurationId, leaf: pidChain[0] });
+      await verifyInstalledPidProfile(ctx, profileId, { issuerKeyId, credentialConfigurationId: credentialType.credentialConfigurationId, chain: pidChain });
     }
   }
 }
