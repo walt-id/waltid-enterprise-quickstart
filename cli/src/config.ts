@@ -74,6 +74,7 @@ export const CERT_IDS = {
 export const CERT_PROFILES = {
   isoIacaRoot: 'iso-iaca-root',
   isoDocumentSigner: 'iso-document-signer',
+  etsiPidProvider: 'etsi-pid-provider',
 } as const;
 
 /**
