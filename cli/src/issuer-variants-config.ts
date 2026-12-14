@@ -26,7 +26,7 @@ import {
   CREDENTIAL_TYPES,
   CERT_IDS,
   KEY_IDS,
-  STATUS_CONFIG_IDS,
+  mdocStatusListId,
   getCredentialType,
 } from './config.js';
 
@@ -162,7 +162,7 @@ export function variantDocSignerCertId(variant: Pick<IssuerVariant, 'kms'>): str
  */
 export function variantStatusConfigId(variant: Pick<IssuerVariant, 'format' | 'kms'>): string {
   switch (variant.format) {
-    case 'mdoc': return variant.kms ? ISSUER_VARIANT_IDS.tokenStatusListCwtAwsKms : STATUS_CONFIG_IDS.tokenStatusListCwt;
+    case 'mdoc': return mdocStatusListId(variant.kms ? ISSUER_VARIANT_IDS.tokenStatusListCwtAwsKms : undefined);
     case 'sdjwt': return variant.kms ? ISSUER_VARIANT_IDS.tokenStatusListJwtAwsKms : ISSUER_VARIANT_IDS.tokenStatusListJwt;
     case 'w3c': return variant.kms ? ISSUER_VARIANT_IDS.bitstringStatusListAwsKms : ISSUER_VARIANT_IDS.bitstringStatusList;
   }

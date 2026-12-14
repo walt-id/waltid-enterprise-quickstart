@@ -21,7 +21,7 @@
 
 import { CREDENTIAL_TYPES, getCredentialType } from './config.js';
 import { IssuerVariantFormat, ISSUER_VARIANT_W3C_TYPE } from './issuer-variants-config.js';
-import { MDL_ISSUER_SERVICE_TYPE } from './trust-registry/index.js';
+import { mdocIssuerServiceType, MDL_ISSUER_SERVICE_TYPE } from './trust-registry/index.js';
 
 export interface VerifierVariant {
   /** Canonical name, e.g. `sdjwt+status+signed` */
@@ -163,12 +163,11 @@ export function buildVerifierPolicies(variant: Pick<VerifierVariant, 'format' | 
     });
   }
   if (variant.trust) {
-    // The trust list holds one entry, the IACA as an mDL issuer (see loadIacaIntoTrustRegistry). Every
-    // seeded credential carries an x5c chain to that IACA, so all three formats match it the same way.
+    // Only the PID mdoc uses a provider chain. The other formats use the original IACA.
     specific.push({
       policy: 'etsi-trust-list',
       expectedEntityType: 'PID_PROVIDER',
-      expectedServiceType: MDL_ISSUER_SERVICE_TYPE,
+      expectedServiceType: variant.format === 'mdoc' ? mdocIssuerServiceType(getCredentialType()) : MDL_ISSUER_SERVICE_TYPE,
       allowStaleSource: true,
       requireAuthenticated: false,
     });

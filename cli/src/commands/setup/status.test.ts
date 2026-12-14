@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mdocStatusListId } from '../../config.js';
+import { variantStatusConfigId } from '../../issuer-variants-config.js';
 import {
   createRevocationJourneyStatusList,
   credentialStatusCapacity,
@@ -63,10 +65,25 @@ test('credentialStatusCapacity turns on auto-rollover only when CREDENTIAL_STATU
 });
 
 test('the revocation journey creates its own short-TTL list and leaves an existing one in place', async () => {
-  const request = revocationJourneyStatusRequest({
+  const credentialType = process.env.CREDENTIAL_TYPE;
+  const ctx = {
     tenantPath: 'waltid.waltid-tenant01',
-    ctx: { docSignerPem: 'cert' },
-  } as never);
+    ctx: { docSignerPem: 'mdl-leaf' },
+    orgClient: { get: async (path: string) => ({ data: { pem: path.includes('.pid-provider-ca/') ? 'pid-ca' : 'pid-leaf' } }) },
+  } as never;
+  let request: Record<string, unknown>;
+  try {
+    process.env.CREDENTIAL_TYPE = 'mdl';
+    assert.deepEqual((await revocationJourneyStatusRequest(ctx)).x5Chain, ['mdl-leaf']);
+    assert.equal(mdocStatusListId(), 'token-status-list-cwt');
+    process.env.CREDENTIAL_TYPE = 'pid';
+    request = await revocationJourneyStatusRequest(ctx);
+    assert.deepEqual(request.x5Chain, ['pid-leaf']);
+    assert.equal(mdocStatusListId(), 'token-status-list-cwt-pid');
+    assert.equal(variantStatusConfigId({ format: 'mdoc', kms: true }), 'token-status-list-cwt-aws-kms-pid');
+  } finally {
+    restore('CREDENTIAL_TYPE', credentialType);
+  }
   assert.equal((request.config as { ttl: number }).ttl, STATUS_LIST_TEST_TTL_SECONDS);
   assert.equal(request.config && (request.config as { type: string }).type, 'TokenStatusList');
   const target = `waltid.waltid-tenant01.credential-status.${REVOCATION_JOURNEY_STATUS_CONFIG_ID}`;

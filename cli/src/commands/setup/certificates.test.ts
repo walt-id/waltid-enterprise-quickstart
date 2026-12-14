@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { importCertificate, readSigningMaterial, validateCertificateChain, parseCertificates } from './certificates.js';
 import { HttpClient } from '../../http/client.js';
-import { createGeneratedCertificate } from './keys.js';
+import { createGeneratedCertificate, ensurePidProviderChain, type UpsertGeneratedCertificateRequest } from './keys.js';
+import type { CommandContext } from '../../context.js';
 import { scaPidContext, readScaPidConfig, signerCertificateRequirements } from '../../sca-pid-config.js';
 
 test('registered material requires approved key, purpose, DNS SAN, private input and independent chain', async () => {
@@ -134,4 +135,40 @@ test('certificate generation keeps default upsert behavior and reads the caller-
     'PUT /v1/example.sca-pid.x509-service.signer/x509-service-api/certificates',
     'GET /v1/example.sca-pid.other-store.signer/x509-store-api/certificates',
   ]);
+});
+
+test('PID signing keys share the PID CA and keep separate provider certificates', async () => {
+  const stored = new Map<string, string>();
+  const issued: UpsertGeneratedCertificateRequest[] = [];
+  let generatedKeys = 0;
+  const ctx = {
+    tenantPath: 'demo.tenant',
+    nextStep: () => '1',
+    saveJson() {},
+    tolerantCreate: async (_op: string, create: () => Promise<unknown>) => ({ created: true, result: await create() }),
+    orgClient: {
+      get: async (path: string) => ({ data: { pem: stored.get(path.split('/')[2].split('.').at(-1)!) } }),
+      post: async (path: string, body: UpsertGeneratedCertificateRequest) => {
+        if (path.endsWith('/keys/generate')) {
+          generatedKeys++;
+          return { data: {} };
+        }
+        const id = path.split('/')[2].split('.').at(-1)!;
+        issued.push(body);
+        stored.set(id, id);
+        return { data: { certificatePem: id } };
+      },
+    },
+  } as unknown as CommandContext;
+
+  const first = await ensurePidProviderChain(ctx, 'software');
+  assert.deepEqual(await ensurePidProviderChain(ctx, 'software'), first);
+  const second = await ensurePidProviderChain(ctx, 'kms-reference');
+  assert.equal(generatedKeys, 1);
+  assert.deepEqual(issued.map(cert => cert.certificateProfile), ['iso-iaca-root', 'etsi-pid-provider', 'etsi-pid-provider']);
+  assert.deepEqual(issued[0].metadata?.vicalDocType, ['eu.europa.ec.eudi.pid.1']);
+  assert.equal(issued[1].issuerCertificateRef, issued[2].issuerCertificateRef);
+  assert.ok(issued[2].subjectKeyRef?.endsWith('.kms-reference'));
+  assert.notEqual(first[0], second[0]);
+  assert.equal(first[1], second[1]);
 });

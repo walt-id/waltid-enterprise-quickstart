@@ -12,12 +12,12 @@
  */
 import { mkdirSync } from 'fs';
 import { CommandContext } from '../context.js';
-import { CERT_IDS, CREDENTIAL_TYPES, KEY_IDS, RESOURCES } from '../config.js';
+import { CREDENTIAL_TYPES, KEY_IDS, RESOURCES } from '../config.js';
 import { setupLogin } from '../commands/setup/index.js';
 import {
   certificateValidityWindow,
   createGeneratedCertificate,
-  getStoredCertificatePem,
+  ensurePidProviderChain,
   isoSubjectDn,
   kmsKeyRef,
 } from '../commands/setup/keys.js';
@@ -177,14 +177,7 @@ async function createIssuer(ctx: CommandContext, run: Run, name: string, issuerK
 
 async function prepareRun(ctx: CommandContext): Promise<Run> {
   const id = process.env.WIT_RUN_ID || `wit-${Date.now().toString(36)}`;
-  const docSignerPem = await getStoredCertificatePem(ctx, CERT_IDS.docSignerCert);
-  const iacaPem = await getStoredCertificatePem(ctx, CERT_IDS.vicalIacaCert);
-  if (!docSignerPem || !iacaPem) {
-    throw new Error(
-      `Certificates '${CERT_IDS.docSignerCert}' and '${CERT_IDS.vicalIacaCert}' not found. ` +
-      'Run the default setup first: npx tsx walt.ts'
-    );
-  }
+  const [docSignerPem, iacaPem] = await ensurePidProviderChain(ctx);
   console.log(`   Run id: ${id}`);
   const listSigner = await createListSigner(ctx, id);
   const otherCaPem = await createOtherCa(ctx, id);

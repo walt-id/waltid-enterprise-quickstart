@@ -11,7 +11,7 @@
  */
 
 import { CommandContext } from '../context.js';
-import { RESOURCES, STATUS_CONFIG_IDS, selectedMdocDcqlCredential, defaultWalletDidReference } from '../config.js';
+import { RESOURCES, mdocStatusListId, selectedMdocDcqlCredential, defaultWalletDidReference } from '../config.js';
 
 /** Present can return before verifier policy evaluation finishes. */
 const IN_PROGRESS_SESSION_STATUSES = new Set(['IN_USE']);
@@ -88,7 +88,7 @@ export async function waitForSessionInfo(
 export async function runCreateCredentialOffer(
   ctx: CommandContext,
   includeStatus: boolean = false,
-  statusConfigId: string = STATUS_CONFIG_IDS.tokenStatusListCwt,
+  statusConfigId: string = mdocStatusListId(),
 ): Promise<void> {
   const step = ctx.nextStep();
   ctx.log(`Create credential offer${includeStatus ? ' (with status)' : ''}`, 'RUN');
@@ -303,7 +303,7 @@ export async function runAssertFinalStatusFailed(
 /** Revoke credential (set status to INVALID) */
 export async function runRevokeCredential(
   ctx: CommandContext,
-  statusConfigId: string = STATUS_CONFIG_IDS.tokenStatusListCwt,
+  statusConfigId: string = mdocStatusListId(),
 ): Promise<void> {
   const step = ctx.nextStep();
   ctx.log('Revoke credential (set status to INVALID)', 'RUN');
@@ -330,7 +330,7 @@ export async function runRevokeCredential(
 /** Unrevoke credential (reset status to VALID) */
 export async function runUnrevokeCredential(
   ctx: CommandContext,
-  statusConfigId: string = STATUS_CONFIG_IDS.tokenStatusListCwt,
+  statusConfigId: string = mdocStatusListId(),
 ): Promise<void> {
   const step = ctx.nextStep();
   ctx.log('Unrevoke credential (reset status to VALID)', 'RUN');
@@ -370,7 +370,7 @@ export async function runUpdateCredentialStatus(ctx: CommandContext, status: str
   ctx.saveJson('update-status-request.json', request, step);
 
   const response = await ctx.orgClient.put(
-    `/v1/${ctx.tenantPath}.${RESOURCES.credentialStatus}.${STATUS_CONFIG_IDS.tokenStatusListCwt}/credential-status-service-api/status-credential/status/update`,
+    `/v1/${ctx.tenantPath}.${RESOURCES.credentialStatus}.${mdocStatusListId()}/credential-status-service-api/status-credential/status/update`,
     request
   );
   ctx.saveJson('update-status-response.json', response.data, step);

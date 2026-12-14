@@ -9,7 +9,8 @@
 
 import { mkdirSync } from 'fs';
 import { CommandContext } from '../context.js';
-import { defaultWalletKeyReference } from '../config.js';
+import { ensurePidProviderChain } from './setup/keys.js';
+import { defaultWalletKeyReference, getCredentialType } from '../config.js';
 
 // Re-export all commands
 export * from './system.js';
@@ -69,6 +70,7 @@ export async function runAllSetup(ctx: CommandContext): Promise<void> {
   await setupImportKeys(ctx);
   await setupCreateIacaCertificate(ctx);
   await setupCreateDocumentSignerCertificate(ctx);
+  if (getCredentialType() === 'pid') await ensurePidProviderChain(ctx);
   await setupStoreVicalSignerCertificate(ctx);
   await setupCreateVicalService(ctx);
   await setupPublishVical(ctx);

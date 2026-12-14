@@ -1,4 +1,10 @@
+import type { CredentialType } from '../config.js';
+
 export const MDL_ISSUER_SERVICE_TYPE = 'urn:waltid:trust-service:mdl-issuer';
+export const PID_ISSUER_SERVICE_TYPE = 'urn:waltid:trust-service:pid-issuer';
+export function mdocIssuerServiceType(type: CredentialType): string {
+  return type === 'pid' ? PID_ISSUER_SERVICE_TYPE : MDL_ISSUER_SERVICE_TYPE;
+}
 export const RELYING_PARTY_SERVICE_TYPE = 'urn:waltid:trust-service:relying-party';
 export const LOTE_TYPE_EU_PID_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList';
 export const LOTE_TYPE_EU_PUB_EAA_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList';

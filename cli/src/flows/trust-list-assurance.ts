@@ -1,3 +1,4 @@
+import { ensurePidProviderChain } from '../commands/setup/keys.js';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { basename } from 'path';
@@ -19,11 +20,10 @@ import {
   requireSuccessfulLoad,
   resolveTrustCertificateChain,
   TrustDecision,
-  buildCertificateAnchorLote,
-  MDL_ISSUER_SERVICE_TYPE,
+  mdocIssuerServiceType,
 } from '../trust-registry/index.js';
 
-const SOURCE_ID = 'trust-list-local-iaca';
+import { ensureIssuerTrustSource } from '../commands/setup/trust.js';
 
 async function retrieveCertificate(ctx: CommandContext, certificateId: string): Promise<string> {
   const response = await ctx.orgClient.get(
@@ -32,37 +32,6 @@ async function retrieveCertificate(ctx: CommandContext, certificateId: string): 
   const pem = response.data.data?.pem || response.data.certificatePem || response.data.pem;
   if (!pem) throw new Error(`Certificate '${certificateId}' did not contain PEM data`);
   return pem;
-}
-
-async function ensureAnchorSource(ctx: CommandContext, iacaPem: string): Promise<string> {
-  const sources = await listTrustRegistrySources(ctx);
-  const existing = sources.find(source => source.sourceId === SOURCE_ID)
-    || sources.find(source => source.sourceId === 'journey-iaca-local');
-  if (existing) {
-    console.log(`   [SKIP] Reusing IACA trust source: ${existing.sourceId}`);
-    return existing.sourceId;
-  }
-
-  const step = ctx.nextStep();
-  const lote = buildCertificateAnchorLote(SOURCE_ID, 'US', [{
-    id: 'trust-list-test-iaca',
-    legalName: 'Trust List Test IACA',
-    country: 'US',
-    serviceName: 'mDL issuing',
-    serviceType: MDL_ISSUER_SERVICE_TYPE,
-    certificatePem: iacaPem,
-  }]);
-  const request = {
-    sourceId: SOURCE_ID,
-    content: JSON.stringify(lote),
-    acceptancePolicy: 'ALLOW_UNSIGNED' as const,
-  };
-  ctx.saveJson('trust-list-anchor-lote.json', lote, step);
-  ctx.saveJson('trust-list-anchor-load-request.json', request, step);
-  const result = requireSuccessfulLoad(await loadTrustSource(ctx, request));
-  ctx.saveJson('trust-list-anchor-load-response.json', result, step);
-  console.log(`   [OK] Registry anchor loaded (${result.identitiesLoaded || 0} identities)`);
-  return SOURCE_ID;
 }
 
 function requirePathDecision(decision: TrustDecision, expectedSourceId: string): void {
@@ -87,7 +56,7 @@ async function testDirectChainResolution(
   const request = {
     certificateChainPemOrDer: [leafPem],
     expectedEntityType: 'PID_PROVIDER',
-    expectedServiceType: MDL_ISSUER_SERVICE_TYPE,
+    expectedServiceType: mdocIssuerServiceType(getCredentialType()),
   };
   ctx.saveJson('trust-list-resolve-chain-request.json', request, step);
   const decision = await resolveTrustCertificateChain(ctx, request);
@@ -282,7 +251,7 @@ async function testVerifierIntegration(
           {
             policy: 'etsi-trust-list',
             expectedEntityType: 'PID_PROVIDER',
-            expectedServiceType: MDL_ISSUER_SERVICE_TYPE,
+            expectedServiceType: mdocIssuerServiceType(getCredentialType()),
             allowStaleSource: false,
             requireAuthenticated: false,
           },
@@ -340,12 +309,16 @@ export async function flowTrustListAssurance(ctx: CommandContext): Promise<void>
     ctx.ctx.walletKeyRef ||= defaultWalletKeyReference(ctx.tenantPath);
     ctx.ctx.walletDid ||= defaultWalletDidReference(ctx.tenantPath);
 
-    const iacaPem = await retrieveCertificate(ctx, CERT_IDS.vicalIacaCert);
-    const leafPem = await retrieveCertificate(ctx, CERT_IDS.docSignerCert);
+    const [leafPem, iacaPem] = getCredentialType() === 'pid'
+      ? await ensurePidProviderChain(ctx)
+      : await Promise.all([
+          retrieveCertificate(ctx, CERT_IDS.docSignerCert),
+          retrieveCertificate(ctx, CERT_IDS.vicalIacaCert),
+        ]);
     const unrelatedPem = ctx.loadPemFile('vical-signer-cert.pem');
 
     console.log('\n--- A. Registry-owned certificate path ---');
-    const anchorSourceId = await ensureAnchorSource(ctx, iacaPem);
+    const anchorSourceId = await ensureIssuerTrustSource(ctx, getCredentialType(), iacaPem);
     await testDirectChainResolution(ctx, leafPem, unrelatedPem, anchorSourceId);
 
     console.log('\n--- B. Signed LoTE authenticity ---');
