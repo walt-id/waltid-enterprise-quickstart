@@ -22,6 +22,7 @@ import {
   CLIENT_AUTH_EKU_OID,
   MDL_DOC_TYPE,
   PID_DOC_TYPE,
+  getCredentialType,
 } from '../../config.js';
 
 /** GeneralName entry used by subject/issuer alternative names */
@@ -48,6 +49,9 @@ export interface UpsertGeneratedCertificateRequest {
   basicConstraintsCa?: boolean;
   issuerAlternativeNames?: X509GeneralName[];
   crlDistributionPointUri?: string;
+  authorityInfoAccessCaIssuerUris?: string[];
+  authorityInfoAccessOcspResponderUris?: string[];
+  certificatePolicyOids?: string[];
   metadata?: Record<string, unknown>;
 }
 
@@ -57,6 +61,7 @@ export function isoSubjectDn(parts: {
   commonName: string;
   stateOrProvinceName?: string;
   organizationName?: string;
+  organizationIdentifier?: string;
   localityName?: string;
 }): string {
   return [
@@ -64,6 +69,7 @@ export function isoSubjectDn(parts: {
     `CN=${parts.commonName}`,
     parts.stateOrProvinceName ? `ST=${parts.stateOrProvinceName}` : undefined,
     parts.organizationName ? `O=${parts.organizationName}` : undefined,
+    parts.organizationIdentifier ? `organizationIdentifier=${parts.organizationIdentifier}` : undefined,
     parts.localityName ? `L=${parts.localityName}` : undefined,
   ]
     .filter((value): value is string => Boolean(value))
@@ -214,7 +220,7 @@ export async function setupCreateIacaCertificate(ctx: CommandContext): Promise<v
       selfSigned: true,
       certificateProfile: CERT_PROFILES.isoIacaRoot,
       subjectKeyRef: kmsKeyRef(ctx, KEY_IDS.vicalIacaKey),
-      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Test IACA' }),
+      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Test IACA', organizationName: 'Walt CLI Example Provider' }),
       ...certificateValidityWindow(CERT_VALIDITY_DAYS.iaca),
       issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
       metadata: {
@@ -232,6 +238,7 @@ export async function setupCreateIacaCertificate(ctx: CommandContext): Promise<v
 
 /** Create document signer certificate */
 export async function setupCreateDocumentSignerCertificate(ctx: CommandContext): Promise<void> {
+  const pid = getCredentialType() === 'pid';
   const step = ctx.nextStep();
   ctx.log('Create document signer certificate', 'SETUP');
 
@@ -253,14 +260,23 @@ export async function setupCreateDocumentSignerCertificate(ctx: CommandContext):
     ctx,
     CERT_IDS.docSignerCert,
     {
-      certificateProfile: CERT_PROFILES.isoDocumentSigner,
+      certificateProfile: pid ? CERT_PROFILES.etsiPidProvider : CERT_PROFILES.isoDocumentSigner,
       issuerCertificateRef: x509StoreCertificateRef(ctx, CERT_IDS.vicalIacaCert),
       issuerKeyRef: kmsKeyRef(ctx, KEY_IDS.vicalIacaKey),
       subjectKeyRef: kmsKeyRef(ctx, KEY_IDS.issuerSigningKey),
-      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Document Signer' }),
+      subjectDn: isoSubjectDn({ country: 'US', commonName: 'Walt CLI Document Signer',
+        ...(pid ? { organizationName: 'Walt CLI Example Provider', organizationIdentifier: 'NTRUS-EXAMPLE' } : {}),
+      }),
       ...certificateValidityWindow(CERT_VALIDITY_DAYS.documentSigner),
-      issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
-      crlDistributionPointUri: CLI_DS_CRL_URI,
+      ...(pid ? {
+        // Example policy and status endpoints describe the local test PKI, not a production trust service.
+        certificatePolicyOids: ['1.3.6.1.4.1.55555.1.1'],
+        authorityInfoAccessCaIssuerUris: [CLI_IACA_IAN_URI],
+        authorityInfoAccessOcspResponderUris: ['https://walt-cli.example/ocsp'],
+      } : {
+        issuerAlternativeNames: [{ type: 'uri', name: CLI_IACA_IAN_URI }],
+        crlDistributionPointUri: CLI_DS_CRL_URI,
+      }),
     },
     'doc-signer-cert',
     step
