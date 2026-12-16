@@ -246,7 +246,8 @@ Use a fresh development database when switching from an unreleased, pre-registry
 Use the standalone `docker-compose-vault.yml` to connect the API to an external PostgreSQL or native
 MongoDB database through Vault `STATIC` or `DYNAMIC` database roles. It mounts an externally maintained
 token directory and TLS material read-only, and supports the image's license commands. Select an
-Enterprise image containing PR 908 explicitly. [Vault setup and verification](VAULT-DATABASES.md)
+Enterprise preview image with native Vault database credential support explicitly.
+[Vault setup and verification](VAULT-DATABASES.md)
 
 ### Helm deployment options
 

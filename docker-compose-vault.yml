@@ -4,8 +4,8 @@ name: waltid-enterprise-vault
 
 services:
   waltid-enterprise:
-    # Explicitly select a build containing Enterprise PR 908 while it is unreleased.
-    image: ${VAULT_ENTERPRISE_IMAGE:?set VAULT_ENTERPRISE_IMAGE to an image containing Enterprise PR 908}
+    # Explicitly select a preview build with native Vault database credential support.
+    image: ${VAULT_ENTERPRISE_IMAGE:?set VAULT_ENTERPRISE_IMAGE to a build with native Vault database credentials}
     mem_limit: ${ENTERPRISE_MEM_LIMIT:-8g}
     environment:
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=${ENTERPRISE_MAX_RAM_PERCENTAGE:-70}

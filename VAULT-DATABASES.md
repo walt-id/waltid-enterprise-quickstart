@@ -4,11 +4,11 @@ This opt-in Quickstart starts the Enterprise API against an external PostgreSQL 
 database and an external Vault database secrets engine. It uses the native credential provider for
 both the server and the image's `license` commands. Work is tracked under WAL-1809.
 
-An Enterprise API image containing PR 908 is required. Set its full image reference in
-`VAULT_ENTERPRISE_IMAGE`, including the registry, repository and tag or digest. The current stable
-image tag does not establish feature availability. This Quickstart is based on the PostgreSQL
-Quickstart foundation in PR 67. [Enterprise implementation](https://github.com/walt-id/waltid-identity-enterprise/pull/908),
-[Quickstart foundation](https://github.com/walt-id/waltid-enterprise-quickstart/pull/67)
+This prerelease configuration requires an Enterprise API image with native Vault database
+credential support. Confirm that capability with your image provider and set the full image
+reference in `VAULT_ENTERPRISE_IMAGE`, including the registry, repository and tag or digest.
+The current stable image tag does not establish feature availability; a minimum released version
+has not yet been specified.
 
 ## Prepare the external services
 
@@ -34,8 +34,10 @@ path "database/creds/enterprise-api" {
 ```
 
 For a static role, use `database/static-creds/enterprise-api`. Set `VAULT_NAMESPACE` when the role
-belongs to a Vault namespace. Token authentication, renewal and replacement belong to the external
-token issuer. Keep tokens valid long enough for database lease overlap and connection drain.
+belongs to a Vault Enterprise namespace, for example `admin/team/`. An unset or blank value selects
+the root namespace; the API omits the namespace header. Token authentication, renewal and
+replacement belong to the external token issuer. Keep tokens valid long enough for database lease
+overlap and connection drain.
 [Vault database API](https://developer.hashicorp.com/vault/api-docs/secret/databases),
 [Vault namespaces](https://developer.hashicorp.com/vault/api-docs#namespaces)
 
@@ -127,12 +129,19 @@ drain deadline can end a long-running transaction or cursor. An external token r
 invalidate its child leases before their recorded expiry. Health and rotation evidence should
 include application reads/writes and the database's authentication outcome.
 
+This Compose setup runs one API replica and does not remove direct traffic when `/readyz` returns
+503. During dynamic lease expiry, direct database-dependent requests can return HTTP 500 until
+credentials recover.
+
+The following branch previews accompany this prerelease configuration. Published release links
+will replace them when the feature and its documentation are released.
+
 The standalone configuration examples provide local PostgreSQL and MongoDB services, Vault roles
 and API configuration for static and dynamic credentials.
-[Vault database credential examples](https://github.com/walt-id/waltid-enterprise-examples/tree/codex/vault-database-credentials/vault-database-credentials)
+[Vault database credential examples (preview)](https://github.com/walt-id/waltid-enterprise-examples/tree/codex/vault-database-credentials/vault-database-credentials)
 
 The deployment runbook documents the configuration and operational contract.
-[Vault deployment runbook](https://github.com/walt-id/waltid-docs/blob/codex/vault-database-credentials/src/content/3.enterprise-stack/3.setup/2.deployment/7.vault-database-credentials.md)
+[Vault deployment runbook (preview)](https://github.com/walt-id/waltid-docs/blob/codex/vault-database-credentials/src/content/3.enterprise-stack/3.setup/2.deployment/7.vault-database-credentials.md)
 
 For this Quickstart, the minimum runtime check is startup with the selected external backend,
 `license request` key reuse with the same installation, and a successful authenticated application
