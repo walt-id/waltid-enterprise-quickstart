@@ -355,6 +355,31 @@ function isAcceptedTrustSource(source?: TrustSourceSummary): boolean {
 }
 
 /**
+ * An accepted source with the right id can still hold an older leaf, for example after the stored
+ * certificate was deleted and created again. Ask the registry which source the current leaf resolves to,
+ * the way the wallet does, before reusing the source.
+ */
+async function requireLeafResolvesToSource(
+  ctx: CommandContext,
+  leafPem: string,
+  certId: string,
+  sourceId: string,
+): Promise<void> {
+  const response = await ctx.orgClient.post(
+    `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/resolve/certificate-chain`,
+    { certificateChainPemOrDer: [leafPem], expectedEntityType: 'RELYING_PARTY_PROVIDER' }
+  );
+  const decision = response.data?.decision;
+  const matchedSourceId = response.data?.matchedSource?.sourceId;
+  if (decision === 'TRUSTED' && matchedSourceId === sourceId) return;
+  throw new Error(
+    `Relying-party trust source ${sourceId} is accepted but does not hold the current certificate ${certId} ` +
+      `(registry decision ${decision ?? 'none'}, matched source ${matchedSourceId ?? 'none'}). ` +
+      'The source cannot be replaced in place; run setup again with --recreate to start from a fresh tenant.'
+  );
+}
+
+/**
  * Load the verifier request-signing leaf as a relying-party LoTE.
  * The IACA stays a PID/mDL issuer identity; reusing it here makes
  * `etsi-trust-list` report MULTIPLE_MATCHES on the issuer chain.
@@ -393,6 +418,7 @@ export async function loadRelyingPartyIntoTrustRegistry(
 
   const existing = await getTrustSource(ctx, sourceId);
   if (isAcceptedTrustSource(existing)) {
+    await requireLeafResolvesToSource(ctx, leafPem, certId, sourceId);
     console.log(`   [SKIP] Journey relying-party trust source already loaded and accepted: ${sourceId}`);
     return;
   }
@@ -447,6 +473,7 @@ export async function loadRelyingPartyIntoTrustRegistry(
     if (isDuplicate) {
       const after = await getTrustSource(ctx, sourceId);
       if (isAcceptedTrustSource(after)) {
+        await requireLeafResolvesToSource(ctx, leafPem, certId, sourceId);
         console.log(`   [SKIP] Journey relying-party trust source already exists and is accepted: ${sourceId}`);
         return;
       }
