@@ -133,15 +133,14 @@ This Compose setup runs one API replica and does not remove direct traffic when 
 503. During dynamic lease expiry, direct database-dependent requests can return HTTP 500 until
 credentials recover.
 
-The following branch previews accompany this prerelease configuration. Published release links
-will replace them when the feature and its documentation are released.
+The following configuration examples and deployment guide accompany this integration.
 
 The standalone configuration examples provide local PostgreSQL and MongoDB services, Vault roles
 and API configuration for static and dynamic credentials.
-[Vault database credential examples (preview)](https://github.com/walt-id/waltid-enterprise-examples/tree/codex/vault-database-credentials/vault-database-credentials)
+[Vault database credential examples](https://github.com/walt-id/waltid-enterprise-examples/tree/main/vault-database-credentials)
 
 The deployment runbook documents the configuration and operational contract.
-[Vault deployment runbook (preview)](https://github.com/walt-id/waltid-docs/blob/codex/vault-database-credentials/src/content/3.enterprise-stack/3.setup/2.deployment/7.vault-database-credentials.md)
+[Vault deployment runbook](https://github.com/walt-id/waltid-docs/blob/main/src/content/3.enterprise-stack/3.setup/2.deployment/7.vault-database-credentials.md)
 
 For this Quickstart, the minimum runtime check is startup with the selected external backend,
 `license request` key reuse with the same installation, and a successful authenticated application
