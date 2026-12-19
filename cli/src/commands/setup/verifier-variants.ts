@@ -71,6 +71,7 @@ import {
 } from './issuer-variants.js';
 import { linkIssuerToCredentialStatus, statusConfigRef } from './status.js';
 import { linkVerifier2ToKms } from './tenant.js';
+import { loadRelyingPartyIntoTrustRegistry } from './trust.js';
 import { clearWalletCredentials } from '../run.js';
 
 const PREFIX = 'VERIFIER-VARIANTS';
@@ -295,6 +296,15 @@ export async function runVerifierVariantsSetup(ctx: CommandContext): Promise<voi
   if (variants.some((v) => v.kms)) {
     await generateAwsKmsKey(ctx, VERIFIER_VARIANT_IDS.awsKmsRequestSigningKey, PREFIX);
     await createAwsKmsRequestSigningCertificate(ctx);
+    // The wallet's trust registry checks the request-signing leaf against the relying-party list, which
+    // --setup-all filled with the software leaf only. Without this the +kms leaf is NOT_TRUSTED.
+    await loadRelyingPartyIntoTrustRegistry(ctx, {
+      certId: VERIFIER_VARIANT_IDS.awsKmsRequestSigningCert,
+      sourceId: 'journey-rp-aws-kms-local',
+      entityId: 'journey-test-rp-aws-kms',
+      legalName: 'Walt CLI Journey Test Relying Party (AWS KMS)',
+      sourceUrl: 'local://journey-rp-aws-kms',
+    });
     signers.awsKms = await requestSigner(
       ctx,
       VERIFIER_VARIANT_IDS.awsKmsRequestSigningKey,
