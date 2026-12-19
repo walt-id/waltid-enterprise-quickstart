@@ -52,8 +52,8 @@ class FakeOrgClient {
   sourcesAfterLoad: SourceSummary[] | null = null;
   /** Stored certificate per x509 store id */
   certificates: Record<string, string> = { [SOFTWARE_CERT_ID]: SOFTWARE_PEM, [KMS_CERT_ID]: KMS_PEM };
-  /** Which source the registry resolves a leaf PEM to */
-  registered: Record<string, string> = {};
+  /** Relying-party source ids holding each certificate, keyed by DER base64 */
+  registered: Record<string, string[]> = {};
   walletConfig: Record<string, unknown> = { configuration: {} };
   postResult: { data: Record<string, unknown> } = {
     data: {
@@ -65,6 +65,10 @@ class FakeOrgClient {
     },
   };
   postError: { status?: number; message?: string } | null = null;
+
+  register(pem: string, sourceId: string) {
+    (this.registered[der(pem)] ??= []).push(sourceId);
+  }
 
   async get(path: string) {
     if (path.endsWith('/sources')) return { data: this.sources };
@@ -79,14 +83,20 @@ class FakeOrgClient {
     if (path.endsWith('/resolve/certificate-chain')) {
       const leaf = (body as { certificateChainPemOrDer: string[] }).certificateChainPemOrDer[0];
       this.resolves.push(leaf);
-      const sourceId = this.registered[leaf];
-      return {
-        data: sourceId ? { decision: 'TRUSTED', matchedSource: { sourceId } } : { decision: 'NOT_TRUSTED' },
-      };
+      const holders = this.registered[der(leaf)] ?? [];
+      if (holders.length === 0) return { data: { decision: 'NOT_TRUSTED' } };
+      if (holders.length > 1) return { data: { decision: 'MULTIPLE_MATCHES' } };
+      return { data: { decision: 'TRUSTED', matchedSource: { sourceId: holders[0] } } };
     }
     this.posts.push(body);
     if (this.sourcesAfterLoad) this.sources = this.sourcesAfterLoad;
     if (this.postError) throw this.postError;
+    // Like the registry, a load replaces the data held under its source id.
+    const { sourceId } = body as { sourceId: string };
+    for (const holders of Object.values(this.registered)) {
+      holders.splice(0, holders.length, ...holders.filter((id) => id !== sourceId));
+    }
+    for (const cert of uploadedCertificates(body)) (this.registered[cert] ??= []).push(sourceId);
     return this.postResult;
   }
 
@@ -115,17 +125,28 @@ function context(): { ctx: CommandContext; client: FakeOrgClient } {
   return { ctx, client };
 }
 
-test('fresh RP import posts the verifier request-signing leaf once', async () => {
+test('fresh RP import posts the verifier request-signing leaf once and checks it resolves', async () => {
   const { ctx, client } = context();
   await loadRelyingPartyIntoTrustRegistry(ctx);
   assert.equal(client.posts.length, 1);
   assert.deepEqual(uploadedCertificates(client.posts[0]), [der(SOFTWARE_PEM)]);
+  assert.deepEqual(client.resolves, [SOFTWARE_PEM]);
+});
+
+test('a fresh RP import fails when another source already holds the same leaf', async () => {
+  const { ctx, client } = context();
+  client.register(KMS_PEM, 'journey-rp-local');
+  await assert.rejects(
+    () => loadRelyingPartyIntoTrustRegistry(ctx, KMS_OPTIONS),
+    /journey-rp-aws-kms-local does not hold the current certificate aws-kms-verifier-request-signing-cert: registry decision MULTIPLE_MATCHES/,
+  );
+  assert.equal(client.posts.length, 1);
 });
 
 test('an already accepted RP source is reused without another import', async () => {
   const { ctx, client } = context();
   client.sources = [{ sourceId: 'journey-rp-local', assurance: { accepted: true } }];
-  client.registered[SOFTWARE_PEM] = 'journey-rp-local';
+  client.register(SOFTWARE_PEM, 'journey-rp-local');
   await loadRelyingPartyIntoTrustRegistry(ctx);
   assert.equal(client.posts.length, 0);
   assert.deepEqual(client.resolves, [SOFTWARE_PEM]);
@@ -142,13 +163,14 @@ test('a duplicate-looking failure is propagated when the source stays unaccepted
   assert.equal(client.posts.length, 1);
 });
 
-test('a duplicate response is not success when the accepted source holds another leaf', async () => {
+test('a duplicate response is not success when the current leaf resolves to another source', async () => {
   const { ctx, client } = context();
   client.postError = { status: 409, message: 'Duplicate target' };
   client.sourcesAfterLoad = [{ sourceId: 'journey-rp-local', assurance: { accepted: true } }];
+  client.register(SOFTWARE_PEM, 'other-rp-source');
   await assert.rejects(
     () => loadRelyingPartyIntoTrustRegistry(ctx),
-    /journey-rp-local is accepted but does not hold the current certificate verifier-request-signing-cert/,
+    /journey-rp-local does not hold the current certificate verifier-request-signing-cert: it resolves to relying-party source other-rp-source instead/,
   );
   assert.equal(client.posts.length, 1);
   assert.deepEqual(client.resolves, [SOFTWARE_PEM]);
@@ -157,7 +179,7 @@ test('a duplicate response is not success when the accepted source holds another
 test('a second RP leaf loads the KMS certificate as its own source and skips once accepted', async () => {
   const { ctx, client } = context();
   client.sources = [{ sourceId: 'journey-rp-local', assurance: { accepted: true } }];
-  client.registered[SOFTWARE_PEM] = 'journey-rp-local';
+  client.register(SOFTWARE_PEM, 'journey-rp-local');
   await loadRelyingPartyIntoTrustRegistry(ctx, KMS_OPTIONS);
   assert.equal(client.posts.length, 1);
   const body = client.posts[0] as { sourceId: string; sourceUrl: string; content: string };
@@ -166,24 +188,44 @@ test('a second RP leaf loads the KMS certificate as its own source and skips onc
   assert.match(body.content, /journey-test-rp-aws-kms/);
   assert.deepEqual(uploadedCertificates(body), [der(KMS_PEM)]);
 
+  assert.deepEqual(client.resolves, [KMS_PEM]);
+
   client.sources.push({ sourceId: 'journey-rp-aws-kms-local', assurance: { accepted: true } });
-  client.registered[KMS_PEM] = 'journey-rp-aws-kms-local';
   await loadRelyingPartyIntoTrustRegistry(ctx, KMS_OPTIONS);
   assert.equal(client.posts.length, 1);
-  assert.deepEqual(client.resolves, [KMS_PEM]);
+  assert.deepEqual(client.resolves, [KMS_PEM, KMS_PEM]);
 });
 
 test('an accepted KMS source holding an older leaf stops setup instead of skipping', async () => {
   const { ctx, client } = context();
   const OLD_KMS_PEM = '-----BEGIN CERTIFICATE-----\nT0xE\n-----END CERTIFICATE-----';
   client.sources = [{ sourceId: 'journey-rp-aws-kms-local', assurance: { accepted: true } }];
-  client.registered[OLD_KMS_PEM] = 'journey-rp-aws-kms-local';
+  client.register(OLD_KMS_PEM, 'journey-rp-aws-kms-local');
   await assert.rejects(
     () => loadRelyingPartyIntoTrustRegistry(ctx, KMS_OPTIONS),
-    /journey-rp-aws-kms-local is accepted but does not hold the current certificate aws-kms-verifier-request-signing-cert/,
+    (error: Error) => {
+      assert.match(
+        error.message,
+        /journey-rp-aws-kms-local does not hold the current certificate aws-kms-verifier-request-signing-cert: registry decision NOT_TRUSTED/,
+      );
+      // The fix is scoped to this trust registry; it must not point at a datastore reset.
+      assert.doesNotMatch(error.message, /--recreate/);
+      return true;
+    },
   );
   assert.equal(client.posts.length, 0);
   assert.deepEqual(client.resolves, [KMS_PEM]);
+});
+
+test('an accepted RP source is not reused when the current leaf resolves to another source', async () => {
+  const { ctx, client } = context();
+  client.sources = [{ sourceId: 'journey-rp-aws-kms-local', assurance: { accepted: true } }];
+  client.register(KMS_PEM, 'journey-rp-local');
+  await assert.rejects(
+    () => loadRelyingPartyIntoTrustRegistry(ctx, KMS_OPTIONS),
+    /journey-rp-aws-kms-local does not hold the current certificate aws-kms-verifier-request-signing-cert: it resolves to relying-party source journey-rp-local instead/,
+  );
+  assert.equal(client.posts.length, 0);
 });
 
 test('Wallet2 Request Object trust pins the IACA CA', async () => {

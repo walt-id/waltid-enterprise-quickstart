@@ -355,9 +355,10 @@ function isAcceptedTrustSource(source?: TrustSourceSummary): boolean {
 }
 
 /**
- * An accepted source with the right id can still hold an older leaf, for example after the stored
- * certificate was deleted and created again. Ask the registry which source the current leaf resolves to,
- * the way the wallet does, before reusing the source.
+ * Ask the registry which relying-party source the leaf resolves to, the way the wallet does, and stop
+ * unless it is [sourceId]. An accepted source with the right id can still hold an older leaf, for example
+ * after the stored certificate was deleted and created again, and the same leaf in a second source makes
+ * the wallet see MULTIPLE_MATCHES.
  */
 async function requireLeafResolvesToSource(
   ctx: CommandContext,
@@ -369,23 +370,19 @@ async function requireLeafResolvesToSource(
     `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/resolve/certificate-chain`,
     { certificateChainPemOrDer: [leafPem], expectedEntityType: 'RELYING_PARTY_PROVIDER' }
   );
-  const decision = response.data?.decision;
-  const matchedSourceId = response.data?.matchedSource?.sourceId;
+  const decision: string | undefined = response.data?.decision;
+  const matchedSourceId: string | undefined = response.data?.matchedSource?.sourceId;
   if (decision === 'TRUSTED' && matchedSourceId === sourceId) return;
+  const found = matchedSourceId && matchedSourceId !== sourceId
+    ? `it resolves to relying-party source ${matchedSourceId} instead`
+    : `registry decision ${decision ?? 'none'}`;
   throw new Error(
-    `Relying-party trust source ${sourceId} is accepted but does not hold the current certificate ${certId} ` +
-      `(registry decision ${decision ?? 'none'}, matched source ${matchedSourceId ?? 'none'}). ` +
-      'The source cannot be replaced in place; run setup again with --recreate to start from a fresh tenant.'
+    `Relying-party trust source ${sourceId} does not hold the current certificate ${certId}: ${found}. ` +
+      `Reconcile the relying-party sources in this trust registry so that only ${sourceId} holds ${certId}; ` +
+      `loading the current certificate under source ID ${sourceId} (trust-registry-api/sources/load) replaces that source's data.`
   );
 }
 
-/**
- * Load the verifier request-signing leaf as a relying-party LoTE.
- * The IACA stays a PID/mDL issuer identity; reusing it here makes
- * `etsi-trust-list` report MULTIPLE_MATCHES on the issuer chain.
- * JAR PKIX uses the IACA PEM pin from pinWallet2RequestObjectTrustAnchor,
- * not this leaf.
- */
 export type RelyingPartyTrustSourceOptions = {
   /** x509 store id of the request-signing leaf to trust */
   certId: string;
@@ -403,6 +400,13 @@ const DEFAULT_RELYING_PARTY_SOURCE: RelyingPartyTrustSourceOptions = {
   sourceUrl: 'local://journey-rp',
 };
 
+/**
+ * Load a verifier request-signing leaf as a relying-party LoTE.
+ * The IACA stays a PID/mDL issuer identity; reusing it here makes
+ * `etsi-trust-list` report MULTIPLE_MATCHES on the issuer chain.
+ * JAR PKIX uses the IACA PEM pin from pinWallet2RequestObjectTrustAnchor,
+ * not this leaf.
+ */
 export async function loadRelyingPartyIntoTrustRegistry(
   ctx: CommandContext,
   options: RelyingPartyTrustSourceOptions = DEFAULT_RELYING_PARTY_SOURCE
@@ -447,8 +451,9 @@ export async function loadRelyingPartyIntoTrustRegistry(
   };
   ctx.saveJson(`load-${sourceId}-request.json`, request, step);
 
+  let response;
   try {
-    const response = await ctx.orgClient.post(
+    response = await ctx.orgClient.post(
       `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/sources/load`,
       request
     );
@@ -459,11 +464,6 @@ export async function loadRelyingPartyIntoTrustRegistry(
         `Failed to load relying-party trust source: ${response.data.error || 'source was not accepted'}`
       );
     }
-
-    console.log(`   [OK] Journey relying-party trust source loaded: ${sourceId}`);
-    console.log(`        Entities: ${response.data.entitiesLoaded || 0}`);
-    console.log(`        Services: ${response.data.servicesLoaded || 0}`);
-    console.log(`        Identities: ${response.data.identitiesLoaded || 0}`);
   } catch (error: any) {
     const errMsg = error.message || error.response?.data?.message || '';
     const isDuplicate = error.status === 409 ||
@@ -483,6 +483,12 @@ export async function loadRelyingPartyIntoTrustRegistry(
     }
     throw new Error(`Failed to load relying-party trust source: ${errMsg}`);
   }
+  // A successful load can still leave the wallet with MULTIPLE_MATCHES if another source holds this leaf.
+  await requireLeafResolvesToSource(ctx, leafPem, certId, sourceId);
+  console.log(`   [OK] Journey relying-party trust source loaded: ${sourceId}`);
+  console.log(`        Entities: ${response.data.entitiesLoaded || 0}`);
+  console.log(`        Services: ${response.data.servicesLoaded || 0}`);
+  console.log(`        Identities: ${response.data.identitiesLoaded || 0}`);
 }
 
 /** List all trust sources */
