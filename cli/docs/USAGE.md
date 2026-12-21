@@ -162,7 +162,7 @@ The `--setup-etsi-trust-registry` command performs:
 - Load local IACA certificate into trust registry (PID providers list)
 - Generate a verifier request-signing key and IACA-issued leaf with `clientAuth`
 - Pin the IACA on Wallet2 (`requestObjectX509Trust.x509TrustAnchorsPem`) so `x509_hash` PKIX can chain the leaf
-- Load the verifier request-signing leaf as a relying-party LoTE (`EUWRPRCProvidersList`) — not as a JAR CA
+- Load the verifier request-signing leaf under an access-certificate-provider LoTE (`EUWRPACProvidersList`) - not as a JAR CA
 - Link Wallet2 to Trust Registry
 - List trust sources with authenticity states
 
