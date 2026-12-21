@@ -8,7 +8,7 @@ export function mdocIssuerServiceType(type: CredentialType): string {
 export const RELYING_PARTY_SERVICE_TYPE = 'urn:waltid:trust-service:relying-party';
 export const LOTE_TYPE_EU_PID_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList';
 export const LOTE_TYPE_EU_PUB_EAA_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList';
-export const LOTE_TYPE_EU_WRP_RC_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList';
+export const LOTE_TYPE_EU_WRP_AC_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList';
 export const LOTE_TYPE_EU_WALLET_PROVIDERS = 'http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList';
 
 export interface LoteEntityInput {
