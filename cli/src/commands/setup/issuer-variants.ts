@@ -50,7 +50,7 @@ import {
   kmsKeyRef,
   x509StoreCertificateRef,
 } from './keys.js';
-import { verifyInstalledPidProfile } from './pid-profile.js';
+import { InstalledProfile, matchesCertificateChain, verifyInstalledPidProfile } from './pid-profile.js';
 import { linkIssuerToCredentialStatus, statusConfigRef } from './status.js';
 
 const PREFIX = 'ISSUER-VARIANTS';
@@ -361,6 +361,9 @@ async function createVariantProfile(
   const pidChain = variant.format === 'mdoc' && getCredentialType() === 'pid'
     ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant)) : undefined;
   const statusList = variant.status ? statusConfigRef(ctx, variantStatusConfigId(variant)) : undefined;
+  const chain = variant.format === 'w3c'
+    ? undefined
+    : pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
   const { created } = await ctx.tolerantCreate(`Profile ${target}`, async () => {
     const { credentialData, mapping } = buildVariantCredentialData(variant);
     const request: Record<string, unknown> = {
@@ -371,8 +374,7 @@ async function createVariantProfile(
     };
     if (mapping) request.mapping = mapping;
 
-    if (variant.format === 'mdoc' || variant.format === 'sdjwt') {
-      const chain = pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
+    if (chain) {
       request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
       );
@@ -397,7 +399,25 @@ async function createVariantProfile(
     console.log(`   [OK] Profile created: ${target}`);
   } else if (pidChain) {
     await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, chain: pidChain, statusList });
+  } else if (variant.format === 'sdjwt' && statusList && chain) {
+    await verifyInstalledSdJwtStatusProfile(ctx, target, chain);
   }
+}
+
+/**
+ * Before this CLI attached a chain to SD-JWT variants, their profiles were created without one. The status list
+ * is signed by certificate, so Verifier2 rejects the status of every credential issued from such a profile.
+ */
+async function verifyInstalledSdJwtStatusProfile(ctx: CommandContext, target: string, chain: readonly string[]): Promise<void> {
+  const path = `/v2/${target}/issuer-service-api/credentials/profiles`;
+  const { data } = await ctx.orgClient.get<InstalledProfile>(path);
+  if (await matchesCertificateChain(ctx, data.x5Chain, chain)) return;
+  throw new Error(
+    `Installed SD-JWT profile ${target} ${data.x5Chain?.length ? 'has a different' : 'has no'} x5Chain, so Verifier2 ` +
+      `rejects its status list signer. GET ${path}, set x5Chain to the document signer and IACA certificates ` +
+      `(leaf first, as pem-encoded-x509-certificate-descriptor entries) and PUT it back, or DELETE the profile and ` +
+      `rerun setup. Then reissue credentials from this target: credentials already issued carry no chain.`
+  );
 }
 
 /**

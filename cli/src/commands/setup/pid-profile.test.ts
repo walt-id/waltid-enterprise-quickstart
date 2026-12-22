@@ -111,3 +111,31 @@ test('default and status-enabled PID setup detect old installed resources and ac
     assert.equal(reads.at(-1), path);
   }
 });
+
+test('status-enabled SD-JWT variant setup rejects an installed profile without the signer chain', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sdjwt-profile-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const previous = { CREDENTIAL_TYPE: process.env.CREDENTIAL_TYPE, ISSUER_VARIANTS: process.env.ISSUER_VARIANTS, ISSUER_VARIANTS_FILE: process.env.ISSUER_VARIANTS_FILE };
+  t.after(() => { for (const [name, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  } });
+  delete process.env.CREDENTIAL_TYPE;
+  Object.assign(process.env, { ISSUER_VARIANTS: 'sdjwt+status', ISSUER_VARIANTS_FILE: join(dir, 'variants.tsv') });
+  const { ctx, installed, reads } = profileApi();
+  await runIssuerVariantsSetup(ctx);
+  const [path, profile] = [...installed.entries()].at(-1)!;
+  assert.deepEqual(profile.x5Chain, [pemDescriptor('ISO signer'), pemDescriptor('ISO CA')]);
+  assert.ok(profile.credentialStatus);
+
+  // A correctly configured profile passes on rerun, also as a legacy PEM string or a certificate-store reference.
+  await runIssuerVariantsSetup(ctx);
+  assert.equal(reads.at(-1), path);
+  profile.x5Chain = ['ISO signer', storedDescriptor('vical-iaca-cert')];
+  await runIssuerVariantsSetup(ctx);
+
+  // A profile created before SD-JWT variants carried a chain, or with the wrong one, stops setup.
+  for (const chain of [undefined, [], [pemDescriptor('ISO signer')], [pemDescriptor('ISO CA'), pemDescriptor('ISO signer')]]) {
+    profile.x5Chain = chain as ProfileRequest['x5Chain'];
+    await assert.rejects(runIssuerVariantsSetup(ctx), /SD-JWT profile .* x5Chain.*reissue credentials/s);
+  }
+});
