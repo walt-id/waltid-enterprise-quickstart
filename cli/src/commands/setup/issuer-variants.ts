@@ -371,7 +371,7 @@ async function createVariantProfile(
     };
     if (mapping) request.mapping = mapping;
 
-    if (variant.format === 'mdoc') {
+    if (variant.format === 'mdoc' || variant.format === 'sdjwt') {
       const chain = pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
       request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
@@ -413,7 +413,7 @@ export async function runIssuerVariantsSetup(ctx: CommandContext): Promise<void>
     [CERT_IDS.docSignerCert, await requireStoredCertificatePem(ctx, CERT_IDS.docSignerCert)],
   ]);
 
-  // The AWS key's certificate is needed by every kms variant: it is the mdoc x5chain, and the x5c of the
+  // The AWS key's certificate is needed by every kms variant: it is the mdoc and SD-JWT x5chain, and the x5c of the
   // status lists and signed metadata the AWS key signs.
   if (variants.some((v) => v.kms)) {
     await generateAwsKmsKey(ctx, ISSUER_VARIANT_IDS.awsKmsSigningKey, PREFIX);

@@ -8,7 +8,7 @@ Use a reviewed Enterprise API with the Wallet2 and Verifier2 transaction-data pr
 
 Copy `sca-pid.example.json` to a private directory outside the checkout. Set the HTTPS API origin, organization, tenant and branding. Route the organization hostname (`<organization>.<base-host>`) to the same deployment so the wallet can retrieve the issuer's type metadata. For disposable development, use `local` transport with localhost names and a trusted local TLS certificate.
 
-Supply an operator token through `SCA_PID_API_TOKEN`, then run from `cli/`:
+Supply a superadmin token through `SCA_PID_API_TOKEN` (setup reads or creates the organization through the global administration API), then run from `cli/`:
 
 ```sh
 npm run walt -- --setup-sca-pid /private/scenario.json
