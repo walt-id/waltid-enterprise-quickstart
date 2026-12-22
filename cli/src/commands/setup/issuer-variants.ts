@@ -432,13 +432,17 @@ async function verifyInstalledSdJwtStatusProfile(
   if (![data.credentialStatus ?? []].flat().some((status) => status.statusCredentialConfig === expected.statusList)) {
     differences.push(`credentialStatus (expected ${expected.statusList})`);
   }
+  // Updating the profile does not change credentials already issued with the wrong key or status list.
+  const checkIssued = differences.length
+    ? ` After the repair, check credentials already issued from this target: they keep the signing key and status ` +
+      `list they were issued with.` : '';
   const otherDifferences = differences.length
-    ? ` It also differs in ${differences.join(', ')}; correct those in the same PUT.` : '';
+    ? ` It also differs in ${differences.join(', ')}; correct those in the same PUT.${checkIssued}` : '';
   if (await matchesCertificateChain(ctx, data.x5Chain, chain)) {
     if (!differences.length) return;
     throw new Error(
       `Installed SD-JWT profile ${target} differs in ${differences.join(', ')}. GET ${path}, correct those fields ` +
-        `and PUT the profile back, or DELETE the profile and rerun setup.`
+        `and PUT the profile back, or DELETE the profile and rerun setup.${checkIssued}`
     );
   }
   const [docSigner, iaca] = certificateIds.map((id) => `GET /v1/${x509StoreCertificateRef(ctx, id)}/x509-store-api/certificates`);
@@ -469,8 +473,8 @@ async function verifyInstalledSdJwtStatusProfile(
   }
   throw new Error(
     `Installed SD-JWT profile ${target} has the document signer as its x5Chain leaf, but the rest of the chain ` +
-      `differs from Quickstart's document signer and IACA chain. Credentials issued from it pass Verifier2's status ` +
-      `check and need no reissue. To use Quickstart's chain: ${update}${otherDifferences}`
+      `differs from Quickstart's document signer and IACA chain. The chain difference alone does not require ` +
+      `reissuance. To use Quickstart's chain: ${update}${otherDifferences}`
   );
 }
 

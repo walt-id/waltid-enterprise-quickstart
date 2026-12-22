@@ -150,7 +150,7 @@ test('status-enabled SD-JWT variant setup checks an installed profile on rerun',
   const { issuerKeyId, credentialStatus } = profile;
   Object.assign(profile, { issuerKeyId: 'org.bank.kms.other-key' });
   delete profile.credentialStatus;
-  await rejectsBeforeExport(/SD-JWT profile .* differs in issuerKeyId .*, credentialStatus .*PUT the profile back/s);
+  await rejectsBeforeExport(/SD-JWT profile .* differs in issuerKeyId .*, credentialStatus .*PUT the profile back.*check credentials already issued/s);
   Object.assign(profile, { issuerKeyId, credentialStatus });
 
   // A profile created before SD-JWT variants carried a chain stops setup, and its credentials need reissuing.
@@ -186,11 +186,21 @@ test('status-enabled SD-JWT variant setup checks an installed profile on rerun',
   ]) {
     profile.x5Chain = chain;
     await rejectsBeforeExport((error: Error) => {
-      assert.match(error.message, /document signer as its x5Chain leaf.*need no reissue.*Quickstart's chain: GET .*PUT the profile back/s);
-      assert.doesNotMatch(error.message, /reissue (the )?credentials/);
+      assert.match(error.message, /document signer as its x5Chain leaf.*chain difference alone does not require reissuance.*Quickstart's chain: GET .*PUT the profile back/s);
+      assert.doesNotMatch(error.message, /reissue (the )?credentials|check credentials already issued/);
       return true;
     });
   }
+
+  // A matching leaf with a different status list reports the list without promising that issued credentials verify.
+  profile.x5Chain = [pemDescriptor('ISO signer')];
+  profile.credentialStatus = { statusCredentialConfig: 'token-status-list-jwt-aws-kms' };
+  await rejectsBeforeExport((error: Error) => {
+    assert.match(error.message, /document signer as its x5Chain leaf.*also differs in credentialStatus.*check credentials already issued/s);
+    assert.doesNotMatch(error.message, /pass Verifier2|need no reissue/);
+    return true;
+  });
+  profile.credentialStatus = credentialStatus;
 
   // Once repaired, the rerun passes and writes the targets again.
   profile.x5Chain = correctChain;
