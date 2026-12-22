@@ -166,6 +166,11 @@ The `--setup-etsi-trust-registry` command performs:
 - Link Wallet2 to Trust Registry
 - List trust sources with authenticity states
 
+**Upgrading an existing sample verifier:**
+Setup reuses accepted sources, so rerunning it does not replace an older `journey-rp-local` fixture.
+Reload that source under the same ID with the new `EUWRPACProvidersList` content before rerunning setup.
+Refreshing the old `EUWRPRCProvidersList` content classifies the verifier as a registrar, even if its certificate is unchanged.
+
 **Authenticity States:**
 - ✅ `AUTHENTICATED` - signature integrity and independently trusted signer established
 - ✅ `INTEGRITY_VERIFIED` - signature integrity established; signer trust not evaluated
