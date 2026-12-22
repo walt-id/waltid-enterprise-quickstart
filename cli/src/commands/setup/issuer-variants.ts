@@ -50,7 +50,9 @@ import {
   kmsKeyRef,
   x509StoreCertificateRef,
 } from './keys.js';
-import { verifyInstalledPidProfile } from './pid-profile.js';
+import {
+  InstalledProfile, matchesCertificateChain, resolveCertificatePem, sameCertificate, verifyInstalledPidProfile,
+} from './pid-profile.js';
 import { linkIssuerToCredentialStatus, statusConfigRef } from './status.js';
 
 const PREFIX = 'ISSUER-VARIANTS';
@@ -361,6 +363,9 @@ async function createVariantProfile(
   const pidChain = variant.format === 'mdoc' && getCredentialType() === 'pid'
     ? await ensurePidProviderChain(ctx, variantSigningKeyId(variant)) : undefined;
   const statusList = variant.status ? statusConfigRef(ctx, variantStatusConfigId(variant)) : undefined;
+  const chain = variant.format === 'w3c'
+    ? undefined
+    : pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
   const { created } = await ctx.tolerantCreate(`Profile ${target}`, async () => {
     const { credentialData, mapping } = buildVariantCredentialData(variant);
     const request: Record<string, unknown> = {
@@ -371,8 +376,7 @@ async function createVariantProfile(
     };
     if (mapping) request.mapping = mapping;
 
-    if (variant.format === 'mdoc') {
-      const chain = pidChain ?? [certificates.docSignerPems.get(variantDocSignerCertId(variant))!, certificates.iacaPem];
+    if (chain) {
       request.x5Chain = chain.map(
         (pem) => ({ type: 'pem-encoded-x509-certificate-descriptor', pemEncodedCertificate: pem })
       );
@@ -397,7 +401,81 @@ async function createVariantProfile(
     console.log(`   [OK] Profile created: ${target}`);
   } else if (pidChain) {
     await verifyInstalledPidProfile(ctx, target, { issuerKeyId, credentialConfigurationId, chain: pidChain, statusList });
+  } else if (variant.format === 'sdjwt' && statusList && chain) {
+    await verifyInstalledSdJwtStatusProfile(ctx, target, {
+      issuerKeyId, statusList, chain, certificateIds: [variantDocSignerCertId(variant), CERT_IDS.vicalIacaCert],
+    });
   }
+}
+
+/**
+ * Before this CLI attached a chain to SD-JWT variants, their profiles were created without one. The status list
+ * is signed with the document signer's certificate, so Verifier2 rejects the status of every credential issued
+ * from such a profile. A profile whose leaf is the document signer passes Verifier2's status check even if the rest
+ * of its chain differs from Quickstart's, so only a missing chain or a different leaf calls for reissuing.
+ */
+async function verifyInstalledSdJwtStatusProfile(
+  ctx: CommandContext,
+  target: string,
+  expected: {
+    issuerKeyId: string;
+    statusList: string;
+    chain: readonly string[];
+    certificateIds: readonly [docSigner: string, iaca: string];
+  },
+): Promise<void> {
+  const { chain, certificateIds } = expected;
+  const path = `/v2/${target}/issuer-service-api/credentials/profiles`;
+  const { data } = await ctx.orgClient.get<InstalledProfile>(path);
+  const differences: string[] = [];
+  if (data.issuerKeyId !== expected.issuerKeyId) differences.push(`issuerKeyId (expected ${expected.issuerKeyId})`);
+  if (![data.credentialStatus ?? []].flat().some((status) => status.statusCredentialConfig === expected.statusList)) {
+    differences.push(`credentialStatus (expected ${expected.statusList})`);
+  }
+  // Updating the profile does not change credentials already issued with the wrong key or status list.
+  const checkIssued = differences.length
+    ? ` After the repair, check credentials already issued from this target: they keep the signing key and status ` +
+      `list they were issued with.` : '';
+  const otherDifferences = differences.length
+    ? ` It also differs in ${differences.join(', ')}; correct those in the same PUT.${checkIssued}` : '';
+  if (await matchesCertificateChain(ctx, data.x5Chain, chain)) {
+    if (!differences.length) return;
+    throw new Error(
+      `Installed SD-JWT profile ${target} differs in ${differences.join(', ')}. GET ${path}, correct those fields ` +
+        `and PUT the profile back, or DELETE the profile and rerun setup.${checkIssued}`
+    );
+  }
+  const [docSigner, iaca] = certificateIds.map((id) => `GET /v1/${x509StoreCertificateRef(ctx, id)}/x509-store-api/certificates`);
+  const update =
+    `GET ${path}, set x5Chain to the document signer PEM (${docSigner}) followed by the IACA PEM (${iaca}), each as ` +
+    `a pem-encoded-x509-certificate-descriptor, and PUT the profile back. Or DELETE the profile and rerun setup.`;
+  const [installedLeaf] = data.x5Chain ?? [];
+  if (!installedLeaf) {
+    throw new Error(
+      `Installed SD-JWT profile ${target} has no x5Chain, so Verifier2 rejects its status list signer. ${update} ` +
+        `Then reissue credentials from this target: credentials already issued carry no chain.${otherDifferences}`
+    );
+  }
+  const leafPem = await resolveCertificatePem(ctx, installedLeaf);
+  if (!leafPem) {
+    throw new Error(
+      `Installed SD-JWT profile ${target} has an x5Chain leaf that cannot be resolved: the referenced certificate is ` +
+        `missing from the certificate store or holds no PEM. ${update}${otherDifferences}`
+    );
+  }
+  if (!sameCertificate(leafPem, chain[0])) {
+    throw new Error(
+      `Installed SD-JWT profile ${target} has an x5Chain leaf that is not the document signer certificate its ` +
+        `status list is signed with. Verifier2 rejects the status of credentials issued with that leaf unless it ` +
+        `certifies the same key. ${update} Then reissue the credentials issued with the other leaf whose status ` +
+        `check fails.${otherDifferences}`
+    );
+  }
+  throw new Error(
+    `Installed SD-JWT profile ${target} has the document signer as its x5Chain leaf, but the rest of the chain ` +
+      `differs from Quickstart's document signer and IACA chain. The chain difference alone does not require ` +
+      `reissuance. To use Quickstart's chain: ${update}${otherDifferences}`
+  );
 }
 
 /**
@@ -413,8 +491,8 @@ export async function runIssuerVariantsSetup(ctx: CommandContext): Promise<void>
     [CERT_IDS.docSignerCert, await requireStoredCertificatePem(ctx, CERT_IDS.docSignerCert)],
   ]);
 
-  // The AWS key's certificate is needed by every kms variant: it is the mdoc x5chain, and the x5c of the
-  // status lists and signed metadata the AWS key signs.
+  // The AWS key's certificate is needed by every kms variant: it is the SD-JWT and mDL x5chain, and the x5c of the
+  // status lists and signed metadata the AWS key signs. PID mdoc variants use the PID provider chain instead.
   if (variants.some((v) => v.kms)) {
     await generateAwsKmsKey(ctx, ISSUER_VARIANT_IDS.awsKmsSigningKey, PREFIX);
     await createAwsKmsDocSignerCertificate(ctx);

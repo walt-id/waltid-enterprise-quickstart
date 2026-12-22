@@ -3,27 +3,37 @@ import { certificatePemToDerBase64, extractCertificatePem } from './keys.js';
 
 type Certificate = string | { pemEncodedCertificate?: string; storedCertificateId?: string };
 type Status = { statusCredentialConfig: string };
-interface InstalledProfile {
+export interface InstalledProfile {
   issuerKeyId: string;
   credentialConfigurationId: string;
   x5Chain?: Certificate[];
   credentialStatus?: Status | Status[];
 }
 
-async function matchesPidChain(
+/** The PEM of an installed x5Chain entry, read from the certificate store for a reference; undefined if missing. */
+export async function resolveCertificatePem(ctx: CommandContext, certificate: Certificate | undefined): Promise<string | undefined> {
+  if (typeof certificate === 'object' && certificate?.storedCertificateId) {
+    const path = `/v1/${encodeURIComponent(certificate.storedCertificateId)}/x509-store-api/certificates`;
+    const stored = await ctx.orgClient.get(path, { allow: [404] });
+    return extractCertificatePem(stored.data);
+  }
+  return typeof certificate === 'string' ? certificate : certificate?.pemEncodedCertificate;
+}
+
+/** Whether a PEM is the same certificate as the expected one. */
+export function sameCertificate(pem: string | undefined, expected: string): boolean {
+  return !!pem && certificatePemToDerBase64(pem) === certificatePemToDerBase64(expected);
+}
+
+/** Whether an installed profile's x5Chain holds exactly the expected certificates, leaf first. */
+export async function matchesCertificateChain(
   ctx: CommandContext,
   installed: Certificate[] | undefined,
-  expected: readonly [string, string],
+  expected: readonly string[],
 ): Promise<boolean> {
   if (installed?.length !== expected.length) return false;
   for (const [index, certificate] of installed.entries()) {
-    let pem = typeof certificate === 'string' ? certificate : certificate?.pemEncodedCertificate;
-    if (typeof certificate === 'object' && certificate?.storedCertificateId) {
-      const path = `/v1/${encodeURIComponent(certificate.storedCertificateId)}/x509-store-api/certificates`;
-      const stored = await ctx.orgClient.get(path, { allow: [404] });
-      pem = extractCertificatePem(stored.data);
-    }
-    if (!pem || certificatePemToDerBase64(pem) !== certificatePemToDerBase64(expected[index])) return false;
+    if (!sameCertificate(await resolveCertificatePem(ctx, certificate), expected[index])) return false;
   }
   return true;
 }
@@ -39,7 +49,7 @@ export async function verifyInstalledPidProfile(
   const differences: string[] = [];
   if (data.credentialConfigurationId !== expected.credentialConfigurationId) differences.push('credentialConfigurationId');
   if (data.issuerKeyId !== expected.issuerKeyId) differences.push('issuerKeyId');
-  if (!await matchesPidChain(ctx, data.x5Chain, expected.chain)) differences.push('x5Chain signer or issuing CA');
+  if (!await matchesCertificateChain(ctx, data.x5Chain, expected.chain)) differences.push('x5Chain signer or issuing CA');
   const statuses = [data.credentialStatus ?? []].flat();
   if (expected.statusList && !statuses.some(status => status.statusCredentialConfig === expected.statusList)) {
     differences.push(`credentialStatus (expected ${expected.statusList})`);
