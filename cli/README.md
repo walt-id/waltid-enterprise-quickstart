@@ -148,6 +148,13 @@ Each variant lives on an issuer chosen by its signing key and metadata signing
 (for example `sdjwt-status`). The targets are written to `issuer-variants.tsv` as
 `<variant> <format> <issuer target>`, one line per variant.
 
+SD-JWT profiles carry an x5c chain of the variant's document signer and the CLI IACA, as mdoc
+profiles do with `CREDENTIAL_TYPE=mdl`. PID mdoc profiles carry the PID provider chain. The SD-JWT
+token status list is signed with the same document signer, so Verifier2 accepts its status.
+Earlier versions created SD-JWT profiles without a chain. On rerun, setup checks an existing
+status-enabled SD-JWT profile's chain, signing key and status list, and stops with repair steps if
+they differ.
+
 `+kms` also needs `AWS_KMS_ACCESS_KEY_ID`, `AWS_KMS_SECRET_ACCESS_KEY` and
 `AWS_KMS_REGION`. The AWS key ID is recorded in `aws-kms-keys.json`. The CLI's HTTP log
 in `cli/logs` contains these credentials, so treat it as secret.

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,10 +37,13 @@ function profileApi() {
     log() {}, saveJson() {}, nextStep: () => '1', addServiceDependency: async () => {},
     tolerantCreate: CommandContext.prototype.tolerantCreate,
     orgClient: {
-      get: async (path: string) => {
+      get: async (path: string, options?: { allow?: number[] }) => {
         if (path.endsWith('/x509-store-api/certificates')) {
           const id = path.split('/')[2].split('.').at(-1)!;
-          if (!(id in certificates)) throw Object.assign(new Error('missing certificate'), { status: 404 });
+          if (!(id in certificates)) {
+            if (options?.allow?.includes(404)) return { status: 404, data: { message: 'not found' } };
+            throw Object.assign(new Error('missing certificate'), { status: 404 });
+          }
           return { data: { certificatePem: certificates[id] } };
         }
         assert.ok(installed.has(path), path);
@@ -112,7 +116,7 @@ test('default and status-enabled PID setup detect old installed resources and ac
   }
 });
 
-test('status-enabled SD-JWT variant setup rejects an installed profile without the signer chain', async t => {
+test('status-enabled SD-JWT variant setup checks an installed profile on rerun', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sdjwt-profile-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const previous = { CREDENTIAL_TYPE: process.env.CREDENTIAL_TYPE, ISSUER_VARIANTS: process.env.ISSUER_VARIANTS, ISSUER_VARIANTS_FILE: process.env.ISSUER_VARIANTS_FILE };
@@ -132,10 +136,65 @@ test('status-enabled SD-JWT variant setup rejects an installed profile without t
   assert.equal(reads.at(-1), path);
   profile.x5Chain = ['ISO signer', storedDescriptor('vical-iaca-cert')];
   await runIssuerVariantsSetup(ctx);
+  const correctChain = profile.x5Chain;
 
-  // A profile created before SD-JWT variants carried a chain, or with the wrong one, stops setup.
-  for (const chain of [undefined, [], [pemDescriptor('ISO signer')], [pemDescriptor('ISO CA'), pemDescriptor('ISO signer')]]) {
+  // Every failing rerun stops before the targets are written, so the operator never sees the profile as ready.
+  const tsv = process.env.ISSUER_VARIANTS_FILE!;
+  const rejectsBeforeExport = async (check: RegExp | ((error: Error) => boolean)) => {
+    await rm(tsv, { force: true });
+    await assert.rejects(runIssuerVariantsSetup(ctx), check);
+    assert.equal(existsSync(tsv), false);
+  };
+
+  // A wrong signing key or missing status list stops setup even when the chain is correct.
+  const { issuerKeyId, credentialStatus } = profile;
+  Object.assign(profile, { issuerKeyId: 'org.bank.kms.other-key' });
+  delete profile.credentialStatus;
+  await rejectsBeforeExport(/SD-JWT profile .* differs in issuerKeyId .*, credentialStatus .*PUT the profile back/s);
+  Object.assign(profile, { issuerKeyId, credentialStatus });
+
+  // A profile created before SD-JWT variants carried a chain stops setup, and its credentials need reissuing.
+  for (const chain of [undefined, []]) {
     profile.x5Chain = chain as ProfileRequest['x5Chain'];
-    await assert.rejects(runIssuerVariantsSetup(ctx), /SD-JWT profile .* x5Chain.*reissue credentials/s);
+    await rejectsBeforeExport(new RegExp(
+      'SD-JWT profile .* has no x5Chain.*/v1/org\\.bank\\.x509-store\\.vical-doc-signer-cert/.*' +
+        '/v1/org\\.bank\\.x509-store\\.vical-iaca-cert/.*reissue credentials', 's'));
   }
+
+  // A different leaf fails Verifier2's status check, so credentials issued with it need reissuing.
+  profile.x5Chain = [pemDescriptor('ISO CA'), pemDescriptor('ISO signer')];
+  await rejectsBeforeExport(/leaf that is not the document signer.*unless it certifies the same key.*reissue the credentials issued with the other leaf/s);
+
+  // Other differences are reported together with the chain.
+  delete profile.credentialStatus;
+  await rejectsBeforeExport(/leaf that is not the document signer.*also differs in credentialStatus/s);
+  profile.credentialStatus = credentialStatus;
+
+  // A leaf referencing a certificate missing from the store is reported as such, not as a different signer.
+  profile.x5Chain = [storedDescriptor('deleted-signer'), pemDescriptor('ISO CA')];
+  await rejectsBeforeExport((error: Error) => {
+    assert.match(error.message, /leaf that cannot be resolved.*PUT the profile back/s);
+    assert.doesNotMatch(error.message, /not the document signer|reissue/);
+    return true;
+  });
+
+  // A matching leaf passes Verifier2's status check: setup stops for the chain update but asks for no reissue.
+  for (const chain of [
+    [pemDescriptor('ISO signer')],
+    [pemDescriptor('ISO signer'), pemDescriptor('ISO signer')],
+    [storedDescriptor('vical-doc-signer-cert'), storedDescriptor('deleted-ca')],
+  ]) {
+    profile.x5Chain = chain;
+    await rejectsBeforeExport((error: Error) => {
+      assert.match(error.message, /document signer as its x5Chain leaf.*need no reissue.*Quickstart's chain: GET .*PUT the profile back/s);
+      assert.doesNotMatch(error.message, /reissue (the )?credentials/);
+      return true;
+    });
+  }
+
+  // Once repaired, the rerun passes and writes the targets again.
+  profile.x5Chain = correctChain;
+  await rm(tsv, { force: true });
+  await runIssuerVariantsSetup(ctx);
+  assert.equal(existsSync(tsv), true);
 });
