@@ -19,7 +19,7 @@ import {
 import { linkVerifier2ToKms } from './tenant.js';
 import {
   buildCertificateAnchorLote,
-  LOTE_TYPE_EU_WRP_RC_PROVIDERS,
+  LOTE_TYPE_EU_WRP_AC_PROVIDERS,
   mdocIssuerServiceType,
   listTrustRegistrySources,
   loadTrustSource,
@@ -339,7 +339,7 @@ async function requireLeafResolvesToSource(
 ): Promise<void> {
   const response = await ctx.orgClient.post(
     `/v1/${ctx.tenantPath}.${RESOURCES.trustRegistry}/trust-registry-api/resolve/certificate-chain`,
-    { certificateChainPemOrDer: [leafPem], expectedEntityType: 'RELYING_PARTY_PROVIDER' }
+    { certificateChainPemOrDer: [leafPem], expectedEntityType: 'ACCESS_CERTIFICATE_PROVIDER' }
   );
   const decision: string | undefined = response.data?.decision;
   const matchedSourceId: string | undefined = response.data?.matchedSource?.sourceId;
@@ -409,7 +409,7 @@ export async function loadRelyingPartyIntoTrustRegistry(
       serviceType: RELYING_PARTY_SERVICE_TYPE,
       certificatePem: leafPem,
     }],
-    LOTE_TYPE_EU_WRP_RC_PROVIDERS
+    LOTE_TYPE_EU_WRP_AC_PROVIDERS
   );
 
   ctx.saveJson(`${sourceId}-lote-source.json`, loteSource, step);

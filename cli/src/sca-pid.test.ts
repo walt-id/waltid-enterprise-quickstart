@@ -32,6 +32,12 @@ test('scenario validates every trust role and transport before context or I/O', 
   assert.throws(() => validateScaPidConfig({ ...local, baseUrl: 'http://localhost.example.org:17685' }));
 });
 
+test('verifier fixture policy requires an access certificate provider', async () => {
+  const c = config();
+  c.trust.verifier = { kind: 'fixture' };
+  assert.equal((await trustPolicy(c, 'verifier')).expectedEntityType, 'ACCESS_CERTIFICATE_PROVIDER');
+});
+
 test('registered trust requires independent inputs and the role-specific entity type', async () => {
   const c = config();
   c.trust.sca = { kind: 'registered', chainFile: 'chain.pem', anchorsFile: 'anchors.pem', sourceFile: 'source.xml', sourceSignerFile: 'signer.pem',

@@ -16,7 +16,7 @@ const ROLE_KEY = { sca: 'sca', pid: 'issuer', verifier: 'verifier', provider: 'p
 const FIXTURE_TYPES = {
   sca: ['EUPubEAAProvidersList', 'ATTESTATION_PROVIDER', 'http://uri.etsi.org/TrstSvc/Svctype/EAA'],
   pid: ['EUPIDProvidersList', 'PID_PROVIDER', 'urn:waltid:trust-service:pid-issuer'],
-  verifier: ['EUWRPRCProvidersList', 'RELYING_PARTY_PROVIDER', 'urn:waltid:trust-service:relying-party'],
+  verifier: ['EUWRPACProvidersList', 'ACCESS_CERTIFICATE_PROVIDER', 'urn:waltid:trust-service:relying-party'],
   provider: ['EUWalletProvidersList', 'WALLET_PROVIDER', 'urn:waltid:trust-service:wallet-provider'],
 } as const;
 export async function trustPolicy(config: ScaPidConfig, role: SignerRole) {

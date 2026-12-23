@@ -47,6 +47,7 @@ class FakeOrgClient {
   posts: unknown[] = [];
   /** Leaf PEMs posted to resolve/certificate-chain */
   resolves: string[] = [];
+  resolveRoles: string[] = [];
   puts: Array<{ path: string; body: unknown }> = [];
   sources: SourceSummary[] = [];
   /** If set, the source list the registry reports once a load was attempted */
@@ -84,6 +85,7 @@ class FakeOrgClient {
     if (path.endsWith('/resolve/certificate-chain')) {
       const leaf = (body as { certificateChainPemOrDer: string[] }).certificateChainPemOrDer[0];
       this.resolves.push(leaf);
+      this.resolveRoles.push((body as { expectedEntityType: string }).expectedEntityType);
       const holders = this.registered[der(leaf)] ?? [];
       if (holders.length === 0) return { data: { decision: 'NOT_TRUSTED' } };
       if (holders.length > 1) return { data: { decision: 'MULTIPLE_MATCHES' } };
@@ -132,6 +134,9 @@ test('fresh RP import posts the verifier request-signing leaf once and checks it
   assert.equal(client.posts.length, 1);
   assert.deepEqual(uploadedCertificates(client.posts[0]), [der(SOFTWARE_PEM)]);
   assert.deepEqual(client.resolves, [SOFTWARE_PEM]);
+  assert.deepEqual(client.resolveRoles, ['ACCESS_CERTIFICATE_PROVIDER']);
+  const uploaded = JSON.parse((client.posts[0] as { content: string }).content);
+  assert.equal(uploaded.LoTE.ListAndSchemeInformation.LoTEType, 'http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList');
 });
 
 test('a fresh RP import fails when another source already holds the same leaf', async () => {
@@ -255,10 +260,10 @@ test('an existing mDL anchor cannot satisfy PID issuer trust', async () => {
   const { ctx, client } = context();
   client.sources = [{ sourceId: 'journey-iaca-local', assurance: { accepted: true } }];
   assert.equal(await ensureIssuerTrustSource(ctx, 'mdl', IACA_PEM), 'journey-iaca-local');
-  assert.equal(await ensureIssuerTrustSource(ctx, 'pid', PEM), 'journey-pid-ca-local');
+  assert.equal(await ensureIssuerTrustSource(ctx, 'pid', SOFTWARE_PEM), 'journey-pid-ca-local');
   assert.equal(client.posts.length, 1);
   const { content } = client.posts[0] as { content: string };
   assert.ok(content.includes('urn:waltid:trust-service:pid-issuer'));
-  assert.ok(content.includes('MIIB'));
+  assert.ok(content.includes(der(SOFTWARE_PEM)));
   assert.ok(!content.includes('urn:waltid:trust-service:mdl-issuer'));
 });
