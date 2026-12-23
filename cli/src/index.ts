@@ -131,8 +131,8 @@ System Commands:
   --setup-create-admin-account  Create admin user account and assign role
 
 SCA/PID setup and flows (explicit configuration and SCA_PID_API_TOKEN required):
-  --setup-sca-pid <file>  Provision an SCA/PID tenant using operator credentials
-  --flow-sca-pid <file>   Issue and jointly present both profiles using scoped access
+  --setup-sca-pid <file>  Provision an SCA/PID tenant using a superadmin token
+  --flow-sca-pid <file>   Issue and jointly present both profiles using a journey-operator token
 
 Setup Commands (create resources):
   --setup-all             Run all setup commands
